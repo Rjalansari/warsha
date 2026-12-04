@@ -1038,6 +1038,19 @@ function aiPlayRules(G, seat) {
   const safeSuitL = (s) => !hokm || s === T || !opps.some((o) => G.voids[o][s] && !G.voids[o][T]);
   if (!trick.length) {
     // leading
+    // أصول الأشكل: خويك قال أشكل في الأول = يبي خويّة الأرض (سبيت↔شيريا، هاص↔ديمن)، وفي الثاني = يبي اللون الثاني. تلعب له منه بأصغر ورقة لين ينلعب الزات
+    if (seat === 2 && G.ash && G.ash.by === 0 && !hokm && G.exposed) {
+      const g = G.exposed.s, sis = { s: 'c', c: 's', h: 'd', d: 'h' }, red = (x) => x === 'h' || x === 'd';
+      const want = G.ash.r === 1 ? [sis[g]] : ['s', 'c', 'h', 'd'].filter((x) => red(x) !== red(g));
+      const ledAlready = (x) => (G.tricks || []).some((t) => t[0] && t[0].card.s === x);
+      const cand = want.filter((x) => !ledAlready(x) && !G.voids[0][x]).map((x) => L.filter((c) => c.s === x)).filter((a) => a.length);
+      if (cand.length) {
+        cand.sort((a, b) => b.length - a.length);
+        const pick = cand[0].slice().sort((a, b) => NT_O[a.r] - NT_O[b.r])[0];
+        if (typeof BY !== 'undefined') BY.why = 'خويه قال أشكل ' + (G.ash.r === 1 ? 'في الأول' : 'في الثاني') + ' ويبي ' + SNAME[pick.s] + '، يلعب له منه';
+        return pick;
+      }
+    }
     if (hokm) {
       const tr = L.filter((c) => c.s === T);
       const trOut = uns.filter((c) => c.s === T).length;
@@ -1439,7 +1452,7 @@ function brainPlay(G) {
   for (const c of L) if (ev.get(c.id) > ev.get(best.id)) best = c;
   const e = (c) => ev.get(c.id) / W;
   // الأصول لها الأولوية: إذا الأصل (ربّع، شد الحلة، سحب الحكم، المسكة…) قريب من أحسن حسبة يلعبه
-  const delta = /شد حلة|ربّع|يسحب الحكم/.test(ruleWhy) ? 99 : ruleWhy ? 4 : 1;
+  const delta = /شد حلة|ربّع|يسحب الحكم|أشكل/.test(ruleWhy) ? 99 : ruleWhy ? 4 : 1;
   if (rule && L.some((c) => c.id === rule.id) && e(rule) >= e(best) - delta) { BY.why = ruleWhy; return L.find((c) => c.id === rule.id); }
   BY.why = 'حسبها: ' + cTxt(best) + ' تجيب لنا أكثر من ' + cTxt(rule) + ' بالمعدل (بفرق ' + (e(best) - e(rule)).toFixed(1) + ' نقطة)';
   return best;
@@ -1826,7 +1839,7 @@ function avatarSVG(bg) {
 for (let i = 1; i < 4; i++) $('seat' + i).querySelector('.av>div').innerHTML = avatarSVG(AVBG[i]);
 /* ---------- اللاعبين على الطاولة ---------- */
 const NAME_POOL = ['بوبراك', 'بوخالد', 'اشكناني', 'بهزاد', 'بوفاضل', 'بولافي'];
-const PARTNER_NAME = 'بو يعقوب';
+let PARTNER_NAME = (() => { try { const p = JSON.parse(localStorage.getItem('rr7player') || '{}'); return (typeof p.partner === 'string' && p.partner) || 'بو يعقوب'; } catch (e) { return 'بو يعقوب'; } })();
 const AIRANK = [0, 0, 0, 0];
 function avatarV(bg, v) {
   const gid = 'avg' + Math.random().toString(36).slice(2, 8);
@@ -1842,7 +1855,7 @@ function avatarV(bg, v) {
 function assignPlayers(baseRank) {
   shuffleActs();
   const sh = (a) => a.sort(() => Math.random() - 0.5);
-  const favs = sh(NAME_POOL.filter((_, j) => VOX.fav.includes(j + 2))), rest = sh(NAME_POOL.filter((_, j) => !VOX.fav.includes(j + 2)));
+  const favs = sh(NAME_POOL.filter((n, j) => n !== PARTNER_NAME && VOX.fav.includes(j + 2))), rest = sh(NAME_POOL.filter((n, j) => n !== PARTNER_NAME && !VOX.fav.includes(j + 2)));
   const pool = favs.concat(rest).slice(0, 2); sh(pool);
   const bgs = ['#6f86a3', '#8a6f8f', '#a3866f', '#6d8f7a', '#9a6b6b', '#5f7f8f'];
   for (let i = 1; i < 4; i++) {
@@ -2451,7 +2464,7 @@ async function bidding() {
     if (b.bid === 'kasho') return { kasho: s };
     bubble(s, b.bid === 'pass' && s === G.dealer ? 'ثاني' : BL[b.bid], b.bid !== 'pass' || s === G.dealer);
     if (b.bid === 'sun') { await sleep(400); const w = await qablak(order, s); return { mode: 'sun', buyer: w, declarer: w, sig: w === s }; }
-    if (b.bid === 'ashkal') { const p = nxt(nxt(s)); return { mode: 'sun', buyer: p, declarer: p }; }
+    if (b.bid === 'ashkal') { const p = nxt(nxt(s)); G.ash = { by: s, r: 1 }; return { mode: 'sun', buyer: p, declarer: p }; }
     if (b.bid === 'hokm') { hokmBy = s; break; }
   }
   if (hokmBy !== null) {
@@ -2471,7 +2484,7 @@ async function bidding() {
           v = await choose(o.slice().reverse());
         }
         if (v === 'k') { G.kashoUsed[0] = true; return { kasho: 0 }; }
-        if (v === 'ash') { bubble(0, 'أشكل', true); await sleep(400); return { mode: 'sun', buyer: 2, declarer: 2 }; }
+        if (v === 'ash') { bubble(0, 'أشكل', true); await sleep(400); G.ash = { by: 0, r: 1 }; return { mode: 'sun', buyer: 2, declarer: 2 }; }
         sun = v === 1;
       } else { await sleep(550); if (await kashoTurn(s)) return { kasho: s }; G.bidCtx = { hokmBy, hokmSuit: G.exposed.s }; sun = aiBid(G, s, [team(s) === team(hokmBy) ? 'sunOppP' : 'sunOpp']).bid === 'sun'; }
       if (sun) { bubble(s, 'صن', true); await sleep(400); const w = await qablak(order, s); return { mode: 'sun', buyer: w, declarer: w, sig: w === s }; }
@@ -2504,7 +2517,7 @@ async function bidding() {
     } else { await sleep(700); if (await kashoTurn(s)) return { kasho: s }; G.bidCtx = {}; b = aiBid(G, s, ['sun', 'hokm2']); }
     bubble(s, b.bid === 'hokm' ? 'حكم ' + SNAME[b.suit] : b.bid === 'pass' ? (s === G.dealer ? 'ورق' : 'ولا') : BL[b.bid], b.bid !== 'pass' || s === G.dealer);
     if (b.bid === 'sun') { await sleep(400); const w = await qablak(order, s); return { mode: 'sun', buyer: w, declarer: w }; }
-    if (b.bid === 'ashkal') { const p = nxt(nxt(s)); return { mode: 'sun', buyer: p, declarer: p }; }
+    if (b.bid === 'ashkal') { const p = nxt(nxt(s)); G.ash = { by: s, r: 2 }; return { mode: 'sun', buyer: p, declarer: p }; }
     if (b.bid === 'hokm') {
       // حكم ثاني: اللي بعده يقدرون يعارضون ويقولون صن
       for (let j = i2 + 1; j < 4; j++) {
@@ -2515,7 +2528,7 @@ async function bidding() {
           if (j >= 2 && G.exposed.r !== 'A') o.push({ label: 'أشكل', v: 'ash' }); // الموزع واللي قبله يقدرون يشكلون فوق الحكم الثاني
           o.push({ label: 'صن', v: 1, gold: true });
           const v = await choose(o);
-          if (v === 'ash') { bubble(0, 'أشكل', true); await sleep(400); return { mode: 'sun', buyer: 2, declarer: 2 }; }
+          if (v === 'ash') { bubble(0, 'أشكل', true); await sleep(400); G.ash = { by: 0, r: 2 }; return { mode: 'sun', buyer: 2, declarer: 2 }; }
           sn = v === 1;
         }
         else { await sleep(550); G.bidCtx = { hokmBy: s, hokmSuit: b.suit }; sn = aiBid(G, x, [team(x) === team(s) ? 'sunOppP' : 'sunOpp']).bid === 'sun'; }
@@ -3788,7 +3801,7 @@ $('bEmo').onclick = () => {
   chatUnread = 0; chatBadge(); chatOpen = true;
   const mo = $('modal'), obs = new MutationObserver(() => { if (mo.style.display !== 'flex' || !$('clog')) { chatOpen = false; obs.disconnect(); } });
   obs.observe(mo, { attributes: true, attributeFilter: ['style'] }); obs.observe($('pan'), { childList: true });
-  $('pan').innerHTML = `<h2>الشات</h2><div class="bd"><button class="gb" id="byMiss" style="width:100%;height:40px;font-size:14px;margin-bottom:10px">سجّل غلطة على بو يعقوب</button><div class="clog" id="clog"></div><form class="cin" id="cinF" style="margin-bottom:0"><input id="cin" maxlength="80" autocomplete="off" placeholder="اكتب للطاولة…"><button class="gb gold" id="cinB" type="submit">أرسل</button></form></div>`;
+  $('pan').innerHTML = `<h2>الشات</h2><div class="bd"><button class="gb" id="byMiss" style="width:100%;height:40px;font-size:14px;margin-bottom:10px">سجّل غلطة على ${esc(PARTNER_NAME)}</button><div class="clog" id="clog"></div><form class="cin" id="cinF" style="margin-bottom:0"><input id="cin" maxlength="80" autocomplete="off" placeholder="اكتب للطاولة…"><button class="gb gold" id="cinB" type="submit">أرسل</button></form></div>`;
   $('modal').dataset.soft = '1'; $('modal').style.display = 'flex'; renderChatLog();
   $('cinF').onsubmit = (e) => { e.preventDefault(); const t = $('cin').value.trim(); if (!t) return; $('cin').value = ''; bubble(0, t); byHear(t); };
   $('byMiss').onclick = openMiss;
@@ -3798,12 +3811,12 @@ function openMiss() {
   const mine = BY.plays.filter((p) => p.s === 2);
   const rd = mine.length ? mine[mine.length - 1].rd : null;
   const list = mine.filter((p) => p.rd === rd);
-  if (!list.length || !G || !G.init8) { toast('ما لعب بو يعقوب ورق في هالصكة للحين', 1800); return; }
+  if (!list.length || !G || !G.init8) { toast('ما لعب ' + PARTNER_NAME + ' ورق في هالصكة للحين', 1800); return; }
   let pick = list.length - 1;
   const cardTxt = (c) => SYM[c.s] + ' ' + (RNM[c.r] || c.r);
   HOLD = 1; $('tsec') && $('turn').classList.add('held');
   const hw = setInterval(() => { if ($('modal').style.display !== 'flex' || !$('mNote')) { HOLD = 0; $('turn').classList.remove('held'); clearInterval(hw); } }, 250);
-  $('pan').innerHTML = `<h2>غلطة بو يعقوب</h2><div class="bd"><div class="chq">وين غلط؟</div><div class="emo" id="mList">${list.map((p, i) => `<button class="gb${i === pick ? ' gold' : ''}" data-i="${i}">الأكلة ${AR(p.tn + 1)}: ${esc(cardTxt(p.c))}</button>`).join('')}</div>
+  $('pan').innerHTML = `<h2>غلطة ${esc(PARTNER_NAME)}</h2><div class="bd"><div class="chq">وين غلط؟</div><div class="emo" id="mList">${list.map((p, i) => `<button class="gb${i === pick ? ' gold' : ''}" data-i="${i}">الأكلة ${AR(p.tn + 1)}: ${esc(cardTxt(p.c))}</button>`).join('')}</div>
     <div class="note" style="margin:8px 0 0">⏸ اللعب واقف لين تخلص</div><div class="chq" style="margin-top:12px">ليش غلط؟ (اختياري)</div><textarea id="mNote" maxlength="300" style="width:100%;min-height:70px;border-radius:12px;border:1.5px solid #cbbd9c;background:#fffdf7;padding:8px 10px;font:600 14px 'IBM Plex Sans Arabic',Cairo,sans-serif;direction:rtl;box-sizing:border-box;color:#2a2418;-webkit-text-fill-color:#2a2418" placeholder="مثلاً: هرّبت له هاص وجاني فيه"></textarea>
     <div class="emo" style="margin-top:12px"><button class="gb gold" id="mSave">احفظ الغلطة</button><button class="gb" id="mBack">رجوع</button></div></div>`;
   $('pan').querySelectorAll('[data-i]').forEach((b) => (b.onclick = () => { pick = +b.dataset.i; $('pan').querySelectorAll('[data-i]').forEach((x) => x.classList.toggle('gold', +x.dataset.i === pick)); }));
@@ -3816,7 +3829,7 @@ function openMiss() {
       miss: { tn: p.tn, card: p.c.id, before: p.trick.map((x) => x.s + ':' + x.c.id) }, note: ($('mNote').value || '').trim().slice(0, 300), scores: M ? M.scores.slice() : null };
     let ok = false;
     try { const l = JSON.parse(localStorage.getItem('rr7bymiss') || '[]'); l.push(rec); localStorage.setItem('rr7bymiss', JSON.stringify(l.slice(-100))); ok = true; } catch (e) {}
-    try { if (VOX.db && VOX.uid) { await VOX.db.doc('data/users/' + VOX.uid + '/bymiss_' + rec.ts).set(rec); ok = true; } } catch (e) {}
+    try { if (VOX.db && VOX.uid) { await VOX.db.doc('data/users/' + VOX.uid + '/bymiss_' + rec.ts).set({ ts: rec.ts, note: rec.note || '', j: JSON.stringify(rec) }); rec.up = 1; const l2 = JSON.parse(localStorage.getItem('rr7bymiss') || '[]'); l2.forEach((x) => { if (x.ts === rec.ts) x.up = 1; }); localStorage.setItem('rr7bymiss', JSON.stringify(l2)); ok = true; } } catch (e) {}
     closeModal(); toast(ok ? 'انحفظت الغلطة في السجل' : 'ما قدرت أحفظها', 1800);
     if (ok) setTimeout(() => bubble(2, pick % 2 ? 'مسجلة، ما تتكرر إن شاء الله' : 'تم، بتعلم منها'), 600);
   };
@@ -3838,14 +3851,14 @@ $('bQuick').onclick = () => {
 $('bMore').onclick = () => {
   $('pan').innerHTML = `<h2>المزيد</h2><div class="bd"><div class="emo" style="grid-template-columns:1fr">
   <button class="gb" id="mSpd">سرعة اللعب: ${speed === 1 ? 'عادية' : 'سريعة'}</button>
-  <button class="gb" id="mByv">بو يعقوب: ${BYV === 'new' ? 'العقل الجديد' : 'القديم'}</button>
+  <button class="gb" id="mByv">${esc(PARTNER_NAME)}: ${BYV === 'new' ? 'العقل الجديد' : 'القديم'}</button>
   <button class="gb" id="mRules">طريقة اللعب</button>
   <button class="gb" id="mNew">صكة جديدة</button>
   <button class="gb" id="mClose">إغلاق</button></div></div>`;
   $('modal').dataset.soft = '1'; $('modal').style.display = 'flex';
   $('mSpd').onclick = () => { speed = speed === 1 ? 0.55 : 1; $('mSpd').textContent = 'سرعة اللعب: ' + (speed === 1 ? 'عادية' : 'سريعة'); };
   $('mClose').onclick = closeModal;
-  $('mByv').onclick = () => { BYV = BYV === 'new' ? 'old' : 'new'; try { localStorage.setItem('rr7byv', BYV); } catch (e) {} $('mByv').textContent = 'بو يعقوب: ' + (BYV === 'new' ? 'العقل الجديد' : 'القديم'); };
+  $('mByv').onclick = () => { BYV = BYV === 'new' ? 'old' : 'new'; try { localStorage.setItem('rr7byv', BYV); } catch (e) {} $('mByv').textContent = PARTNER_NAME + ': ' + (BYV === 'new' ? 'العقل الجديد' : 'القديم'); };
   $('mNew').onclick = () => { closeModal(); location.reload(); };
   $('mRules').onclick = () => softModal(`<h2>طريقة اللعب</h2><div class="bd">
   <p><b>الشرا:</b> صن بدون حكم، حكم على نوع ورقة الأرض، أشكل للي على يسار الموزع وللموزع في الجولة الأولى والثانية (خويك ياخذ الورقة ويصير صن). إذا الكل قال بس تجي الجولة الثانية: حكم ثاني أو صن.</p>
@@ -3866,7 +3879,7 @@ function cloudPush() {
   if (!CLOUD) return;
   if (pushing) { pendingPush = true; return; }
   pushing = true;
-  CLOUD.set({ rk: Object.assign({}, RK), cup: Object.assign({}, CUP), pl: { name: PLAYER.name || '' }, cos: Object.assign({}, COS), ts: localTs() })
+  CLOUD.set({ rk: Object.assign({}, RK), cup: Object.assign({}, CUP), pl: { name: PLAYER.name || '', partner: PLAYER.partner || '' }, cos: Object.assign({}, COS), ts: localTs() })
     .catch(() => {}).finally(() => { boardPush(); pushing = false; if (pendingPush) { pendingPush = false; cloudPush(); } });
 }
 function num(x, lo, hi) { x = Math.round(Number(x) || 0); return Math.max(lo, Math.min(hi, x)); }
@@ -3893,7 +3906,7 @@ function applyCloud(d) {
   Object.assign(RK, { rp: num(r.rp, 0, 99999), best: num(r.best, 0, 99999), w: num(r.w, 0, 99999), l: num(r.l, 0, 99999), streak: num(r.streak, 0, 999), comp1: r.comp1 ? 1 : 0, comp2: r.comp2 ? 1 : 0 }); if (r.unl != null) RK.unl = num(r.unl, 0, 9);
   const lv = num(c.level, 1, 2);
   Object.assign(CUP, { title: num(c.title, 0, 5), inCup: !!c.inCup, level: lv, stage: num(c.stage, 0, LV[lv].length - 1), wins: num(c.wins, 0, 5), hearts: num(c.hearts, 0, 5) });
-  const nm = cleanName(d.pl && d.pl.name); if (validName(nm)) PLAYER.name = nm;
+  const nm = cleanName(d.pl && d.pl.name); if (validName(nm)) PLAYER.name = nm; const pn = cleanName(d.pl && d.pl.partner); if (validName(pn)) setPartner(pn, true);
   if (d.cos) { COS.back = String(d.cos.back || ''); COS.th = String(d.cos.th || ''); cosOk(); applyCos(); }
   try { localStorage.setItem('rr7player', JSON.stringify(PLAYER)); localStorage.setItem('rr7cos', JSON.stringify(COS)); localStorage.setItem('rr7rank', JSON.stringify(RK));  localStorage.setItem('rr7cup', JSON.stringify(CUP)); localStorage.setItem('rr7ts', String(num(d.ts, 0, 1e15))); } catch (e) {}
 }
@@ -3913,7 +3926,7 @@ const VOX_SAY = { sun: 'صَنْ', hokm: 'حُكُمْ', hokm2: 'حُكُمْ ث
   su_s: 'سْبِيتْ', su_c: 'شِيرْيَا', su_h: 'هَاصْ', su_d: 'دَيْمَنْ' };
 const VOX_BY_TXT = {}; VOX_PHR.forEach(([k, t]) => (VOX_BY_TXT[t] = k)); VOX_BY_TXT['قيد!'] = 'qayd';
 const VOX_FB = { dblL: 'dbl', dblO: 'dbl', hokm2: 'hokm', fourL: 'fourO', fourO: 'fourL' };
-const VOX_PACKS = ['أنت', 'بو يعقوب', 'بوبراك', 'بوخالد', 'اشكناني', 'بهزاد', 'بوفاضل', 'بولافي'];
+const VOX_PACKS = ['أنت', PARTNER_NAME, 'بوبراك', 'بوخالد', 'اشكناني', 'بهزاد', 'بوفاضل', 'بولافي'];
 const SEATP = [0, 2, 1, 3]; // مين قاعد بكل مكان (رقم الشخص)
 const VOX = { clips: {}, bufs: {}, on: true, any: true, ai: true, fav: [], db: null, uid: null };
 try { const v = JSON.parse(localStorage.getItem('rr7vox') || '{}'); if (typeof v.on === 'boolean') VOX.on = v.on; if (typeof v.any === 'boolean') VOX.any = v.any; if (typeof v.ai === 'boolean') VOX.ai = v.ai; if (Array.isArray(v.fav)) VOX.fav = v.fav.filter((x) => Number.isInteger(x) && x >= 2 && x <= 7); } catch (e) {}
@@ -4195,7 +4208,7 @@ function syncNote(t, ok) { SYNC = [t, !!ok]; const n = $('syncNote'); if (n) { n
 /* ---------- أونلاين: Firebase ---------- */
 const FB_CFG = {"apiKey":"AIzaSyCcWihc-wA2fIvpeBWdOsJYI15s_A_6U84","authDomain":"warsha-d5867.firebaseapp.com","projectId":"warsha-d5867","storageBucket":"warsha-d5867.firebasestorage.app","messagingSenderId":"876098112290","appId":"1:876098112290:web:896c69ee64740cc652737b"};
 const CREDITS_HTML = `<div class="crd"><b>شكر وحقوق</b><p>بعض الأصوات المستخدمة في اللعبة من تطبيق كملنا.</p><p>هذا العمل غير ربحي، والهدف منه التعلم على البرمجة والتعامل مع الذكاء الاصطناعي.</p></div>`;
-const SEED_ANSARI = {"cos": {"back": "r4", "th": "wshop"}, "cup": {"hearts": 5, "inCup": true, "level": 2, "stage": 1, "title": 0, "wins": 0}, "pl": {"name": "انصاري"}, "rk": {"bdg": {"got": {"dbl": 1796348528632, "kab": 1796342451532, "rank": 1796342543235, "sawa5": 1796348934573, "st10": 1796342543235, "st5": 1796342543235, "sun10": 1796350492453, "w1": 1796342543235}, "ct": {"hokmW": 10, "rank": 4, "sawa": 10, "sunW": 13}}, "best": 1086, "comp1": 1, "comp2": 1, "l": 0, "rp": 1086, "streak": 25, "unl": 4, "w": 25}};
+const SEED_ANSARI = {"cos": {"back": "r4", "th": "wshop"}, "cup": {"hearts": 5, "inCup": true, "level": 2, "stage": 1, "title": 0, "wins": 0}, "pl": {"name": "انصاري", "partner": "بو يعقوب"}, "rk": {"bdg": {"got": {"dbl": 1796348528632, "kab": 1796342451532, "rank": 1796342543235, "sawa5": 1796348934573, "st10": 1796342543235, "st5": 1796342543235, "sun10": 1796350492453, "w1": 1796342543235}, "ct": {"hokmW": 10, "rank": 4, "sawa": 10, "sunW": 13}}, "best": 1086, "comp1": 1, "comp2": 1, "l": 0, "rp": 1086, "streak": 25, "unl": 4, "w": 25}};
 const ACCT_KEYS = ['rr7rank', 'rr7cup', 'rr7player', 'rr7cos', 'rr7bdg', 'rr7ts', 'rr7bdgfix1', 'rr7bymiss'];
 let FB = null, ME = null;
 const normName = (t) => cleanName(t).toLowerCase().replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/[ًٌٍَُِّْـ]/g, '').replace(/\s+/g, ' ');
@@ -4274,7 +4287,7 @@ function loginScreen(tab) {
         try { await FB.setName(cr.user, u); } catch (e) {}
         const seed = key === normName('انصاري') ? SEED_ANSARI : null;
         const sv = seed ? JSON.parse(JSON.stringify(seed)) : { rk: { rp: 0, best: 0, w: 0, l: 0, streak: 0, comp1: 1, comp2: 1 }, cup: {}, cos: {} };
-        sv.pl = { name: u }; sv.ts = Date.now();
+        sv.pl = Object.assign({}, sv.pl, { name: u }); sv.ts = Date.now();
         await FB.doc('data/users/' + cr.user.uid + '/save').set(sv);
         enterAs(cr.user, u);
       } catch (e) { btn.disabled = false; btn.textContent = 'سوِّ الحساب'; err(fbErr(e)); }
@@ -4319,14 +4332,54 @@ async function boot(user, regName) {
     if (validName(nm)) { PLAYER.name = nm; try { localStorage.setItem('rr7player', JSON.stringify(PLAYER)); } catch (e) {} }
     if (!(d && num(d.ts, 0, 1e15) > localTs())) cloudPush();
     boardPush();
+    setTimeout(async () => { // أغلاط محفوظة في الجهاز بس: نرفعها
+      try {
+        const l = JSON.parse(localStorage.getItem('rr7bymiss') || '[]'); let ch = false;
+        for (const r of l) { if (r.up || !r.ts) continue; try { await FB.doc('data/users/' + user.uid + '/bymiss_' + r.ts).set({ ts: r.ts, note: r.note || '', j: JSON.stringify(r) }); r.up = 1; ch = true; } catch (e) {} }
+        if (ch) localStorage.setItem('rr7bymiss', JSON.stringify(l));
+      } catch (e) {}
+    }, 2500);
     syncNote('تقدمك محفوظ في حسابك', true);
   } catch (e) { syncNote('ما قدرت أوصل للحساب، تقدمك محفوظ على الجهاز لين يرجع النت'); }
   if ($('start').style.display !== 'none') showStart();
+  if (!PLAYER.partner) setTimeout(() => partnerModal(true), 400);
+}
+function setPartner(v, quiet) {
+  PARTNER_NAME = v; PLAYER.partner = v; VOX_PACKS[1] = v;
+  if (typeof NAMES !== 'undefined' && !(typeof G !== 'undefined' && G)) NAMES[2] = v;
+  try { localStorage.setItem('rr7player', JSON.stringify(PLAYER)); } catch (e) {}
+  if (!quiet) touchSave();
+}
+function partnerModal(first) {
+  const sugg = ['بو يعقوب', 'بو فهد', 'بو سالم', 'بو ناصر', 'بو عبدالله', 'بو محمد'];
+  $('modal').dataset.soft = first ? '0' : '1';
+  $('pan').innerHTML = `<h2>${first ? 'اختر اسم خويك' : 'تغيير اسم خويك'}</h2><div class="bd">
+    <p class="note" style="text-align:center">هذا خويك اللي يلعب معك دايماً، في كل صكة.</p>
+    <div class="emo" style="margin:6px 0 10px">${sugg.map((n) => `<button class="gb" data-pn="${n}">${n}</button>`).join('')}</div>
+    <label for="pnIn" class="nml">أو اكتب اسم</label>
+    <input id="pnIn" class="nmi" maxlength="16" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="مثلاً: بو يعقوب">
+    <div class="nmh">من ٢ إلى ١٦ حرف، عربي أو إنجليزي</div><div class="nme" id="pnErr"></div>
+    <div class="acts"><button class="gb gold" id="pnOk">${first ? 'يلا نلعب' : 'حفظ'}</button>${first ? '' : '<button class="gb" id="pnNo">إلغاء</button>'}</div></div>`;
+  $('modal').style.display = 'flex';
+  const inp = $('pnIn'); inp.value = PLAYER.partner || '';
+  $('pan').querySelectorAll('[data-pn]').forEach((b) => (b.onclick = () => { inp.value = b.dataset.pn; $('pan').querySelectorAll('[data-pn]').forEach((x) => x.classList.toggle('gold', x === b)); }));
+  const save = () => {
+    const v = cleanName(inp.value);
+    if (!validName(v)) { $('pnErr').textContent = v.length < 2 ? 'اختر اسم أو اكتبه' : 'فيه رموز غير مسموحة'; return; }
+    if (normName(v) === normName(PLAYER.name || '')) { $('pnErr').textContent = 'هذا اسمك أنت، اختر اسم ثاني لخويك'; return; }
+    setPartner(v); closeModal(); $('modal').dataset.soft = '0'; showStart();
+    if (first) setTimeout(() => toast(`${v} صار خويك 🤝`, 2200), 300);
+  };
+  $('pnOk').onclick = save;
+  inp.onkeydown = (e) => { if (e.key === 'Enter') save(); };
+  if (!first) $('pnNo').onclick = () => { closeModal(); $('modal').dataset.soft = '0'; };
 }
 function acctModal() {
   softModal(`<h2>حسابي</h2><div class="bd"><p style="text-align:center;font-size:16px">داخل باسم <b>${esc(PLAYER.name || '')}</b></p>
     <p class="note" style="text-align:center">تقدمك ينحفظ في حسابك، وتقدر تدخل فيه من أي جوال.</p>
-    <div class="acts"><button class="gb" id="aOut">تسجيل خروج</button></div></div>`);
+    <p style="text-align:center;font-size:15px;margin-top:6px">خويك: <b>${esc(PARTNER_NAME)}</b></p>
+    <div class="acts"><button class="gb gold" id="aPn">تغيير اسم خويك</button><button class="gb" id="aOut">تسجيل خروج</button></div></div>`);
+  $('aPn').onclick = () => partnerModal(false);
   $('aOut').onclick = async () => {
     try { await FB.signOut(); } catch (e) {}
     try { ACCT_KEYS.forEach((k) => localStorage.removeItem(k)); localStorage.removeItem('rr7uid'); } catch (e) {}
