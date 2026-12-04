@@ -680,6 +680,9 @@ input[type=text],input:not([type]),textarea{font-size:16px!important}
 #login .nmi.ltr{direction:ltr;text-align:left}
 #login .lgo{width:100%;height:52px;margin-top:8px;font-size:18px}
 #login .llink{display:block;margin:10px auto 0;border:0;background:none;color:#7a5a20;font:700 13px Cairo,sans-serif;text-decoration:underline;cursor:pointer}
+#login .lfoot{width:min(360px,100%);text-align:center;color:#ff6a5e;font:700 12px/1.8 'IBM Plex Sans Arabic',Cairo,sans-serif}
+.crd{margin-top:14px;padding:10px 12px;border-radius:14px;background:#f3ecdc;border:1px solid #e0d3b6;font-size:13px;line-height:1.8}
+.crd p{margin:4px 0 0;color:#c8302c;font-weight:700}
 #login .lwait{color:#f3f0e8;font:700 16px Cairo,sans-serif;opacity:.85}
 .lbtn{width:100%;height:56px;border:0;border-radius:18px;margin-top:8px;background:linear-gradient(#2a4c94,#17306a);box-shadow:inset 0 0 0 1px rgba(127,252,242,.28),0 6px 14px rgba(0,0,0,.3);color:#f3f0e8;font:900 19px Cairo,sans-serif;display:flex;align-items:center;justify-content:center;gap:10px;cursor:pointer}
 .lbtn svg{width:26px;height:26px}
@@ -3595,7 +3598,7 @@ function rulesModal() {
   <p><b>اللعب المصنف حر:</b> تقدر تلعب أي ورقة، بس انتبه — الخصم ممكن يقيّد عليك. وانت تقدر تقيّد عليهم من زر قيدها: قيد صحيح = الصكة كاملة لكم، وقيد غلط = لهم. أنواع القيد: قاطع، ما دق بحكم، ما كبر بحكم، ربّع في الدبل، سوا خاطئ.</p>
   <p><b>الدبل:</b> يكون قبل تكملة التوزيع، يعني كل واحد يقرر وهو شايف ٥ أوراق بس. في الحكم المدبّل يختار مقفل أو مفتوح. المشتري يقول قُبل أو ثري (الثري دايمًا مفتوح). بعدها فور مقفل أو مفتوح، وآخرها القهوة: اللي يكسب الصكة ياخذ القيم كامل. المقفل: فريق المشتري ما يبدأ بالحكم إلا إذا ما عنده غيره.</p>
   <p><b>كاشو:</b> إذا أول ٥ أوراق جتك بدون إكة ولا عشرة ولا صورة، تقدر تقول كاشو. قبل الشرا: نفس الموزع يعيد التوزيع. بعد الشرا: التوزيع ينتقل للي بعده. وما أحد ياخذ نقاط.</p>
-  <p><b>اللعب:</b> اضغط الورقة مرة ترتفع، ومرة ثانية تلعبها.</p></div>`);
+  <p><b>اللعب:</b> اضغط الورقة مرة ترتفع، ومرة ثانية تلعبها.</p>${CREDITS_HTML}</div>`);
 }
 
 /* ---------- اليوزرنيم ---------- */
@@ -4191,6 +4194,7 @@ function voxStop(cancel) {
 function syncNote(t, ok) { SYNC = [t, !!ok]; const n = $('syncNote'); if (n) { n.textContent = t; n.className = ok ? 'ok' : ''; } }
 /* ---------- أونلاين: Firebase ---------- */
 const FB_CFG = {"apiKey":"AIzaSyCcWihc-wA2fIvpeBWdOsJYI15s_A_6U84","authDomain":"warsha-d5867.firebaseapp.com","projectId":"warsha-d5867","storageBucket":"warsha-d5867.firebasestorage.app","messagingSenderId":"876098112290","appId":"1:876098112290:web:896c69ee64740cc652737b"};
+const CREDITS_HTML = `<div class="crd"><b>شكر وحقوق</b><p>بعض الأصوات المستخدمة في اللعبة من تطبيق كملنا، شكراً لكملنا 🤍.</p><p>هذا العمل غير ربحي، والهدف منه التعلم على البرمجة والتعامل مع الذكاء الاصطناعي.</p></div>`;
 const SEED_ANSARI = {"cos": {"back": "r4", "th": "wshop"}, "cup": {"hearts": 5, "inCup": true, "level": 2, "stage": 1, "title": 0, "wins": 0}, "pl": {"name": "انصاري"}, "rk": {"bdg": {"got": {"dbl": 1796348528632, "kab": 1796342451532, "rank": 1796342543235, "sawa5": 1796348934573, "st10": 1796342543235, "st5": 1796342543235, "sun10": 1796350492453, "w1": 1796342543235}, "ct": {"hokmW": 10, "rank": 4, "sawa": 10, "sunW": 13}}, "best": 1086, "comp1": 1, "comp2": 1, "l": 0, "rp": 1086, "streak": 25, "unl": 4, "w": 25}};
 const ACCT_KEYS = ['rr7rank', 'rr7cup', 'rr7player', 'rr7cos', 'rr7bdg', 'rr7ts', 'rr7bdgfix1', 'rr7bymiss'];
 let FB = null, ME = null;
@@ -4245,7 +4249,8 @@ function loginScreen(tab) {
     <div class="nmh">إذا حطيت إيميل تقدر ترجّع كلمة السر لو نسيتها، وتدخل فيه بدل الاسم.</div>` : ''}
     <div class="nme" id="lErr"></div>
     <button class="gb gold lgo" id="lGo">${reg ? 'سوِّ الحساب' : 'دخول'}</button>
-    ${reg ? '' : '<button class="llink" id="lFor">نسيت كلمة السر؟</button>'}</div>`;
+    ${reg ? '' : '<button class="llink" id="lFor">نسيت كلمة السر؟</button>'}</div>
+    <div class="lfoot">بعض الأصوات المستخدمة في اللعبة من تطبيق كملنا، شكراً لكملنا 🤍.<br>هذا العمل غير ربحي، والهدف منه التعلم على البرمجة والتعامل مع الذكاء الاصطناعي.</div>`;
   $('lIn').onclick = () => loginScreen('in');
   $('lReg').onclick = () => loginScreen('reg');
   const err = (t) => { $('lErr').textContent = t; };
