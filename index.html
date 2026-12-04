@@ -703,7 +703,7 @@ input[type=text],input:not([type]),textarea{font-size:16px!important}
     <button class="gb tb" id="bSnd" aria-label="الصوت"><svg id="sndIc" viewBox="0 0 24 24" fill="none" stroke="#f3f0e8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>الصوت</button>
     <div id="cap" role="button" aria-label="النشرة">
       <div class="pill"><div class="col"><span class="lb" id="lUs">لنا</span><span class="num" id="sUs">0</span></div><div class="col"><span class="lb" id="lTh">لهم</span><span class="num" id="sTh">0</span></div></div>
-      <span id="sub">الصكة ١</span>
+      <span id="sub">الجولة ١</span>
     </div>
     <button class="gb tb" id="bSheet" aria-label="النشرة"><svg viewBox="0 0 24 24" fill="none" stroke="#f3f0e8" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="5" y="3.5" width="14" height="17" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>النشرة</button>
     <button class="gb tb" id="bQuick" aria-label="كلام سريع"><svg viewBox="0 0 24 24" fill="none" stroke="#f3f0e8" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 14.5c1 1.5 2.4 2.2 4 2.2s3-.7 4-2.2"/><circle cx="9" cy="10" r=".9" fill="#f3f0e8"/><circle cx="15" cy="10" r=".9" fill="#f3f0e8"/></svg>تعابير</button>
@@ -1523,14 +1523,402 @@ function brainBid(G, opts) {
   return { bid: 'pass' };
 }
 
+// أصول ثابتة فوق العقل (من ملاحظات اللاعب): كبّر بالإكة، وما تبرق بإكة إلا والزات صافي
+function byAsoul(G, c) {
+  try {
+    if (!c || !G.trick || !G.trick.length) return c;
+    const L = legal(G, 2), led = G.trick[0].card.s, isTr = (x) => G.mode === 'hokm' && x.s === G.trump;
+    if (c.r === '10' && c.s === led && !isTr(c)) {
+      const a = L.find((x) => x.id === 'A' + c.s);
+      if (a && winnerOf(G, G.trick.concat([{ seat: 2, card: a }])).seat === 2) { BY.why = 'ياخذ بالإكة مو بالعشرة: يكبّر بالإكة وتصير العشرة هي الكبيرة'; return a; }
+    }
+    if (c.r === 'A' && c.s !== led && !isTr(c)) {
+      const has10 = G.hands[2].some((x) => x.id === '10' + c.s) || G.played.has('10' + c.s);
+      if (!has10) {
+        const alt = L.filter((x) => x.id !== c.id && x.r !== 'A' && !isTr(x) && !(x.r === '10' && !G.played.has('A' + x.s)));
+        if (alt.length) { alt.sort((a, b) => NT_O[a.r] - NT_O[b.r]); BY.why = 'ما يبرق بإكة ' + SNAME[c.s] + ' والعشرة مو معه (الزات مو صافي له)، يرمي ورقة صغيرة بدالها'; return alt[0]; }
+      }
+    }
+  } catch (e) {}
+  return c;
+}
 function aiPlay(G, seat) {
-  if (seat === 2 && BYV === 'new' && G.mode) { try { return brainPlay(G); } catch (e) { console.log('brain', e); } }
-  return aiPlayRules(G, seat);
+  if (seat === 2 && BYV === 'new' && G.mode) { try { return byAsoul(G, brainPlay(G)); } catch (e) { console.log('brain', e); } }
+  const r = aiPlayRules(G, seat);
+  return seat === 2 ? byAsoul(G, r) : r;
 }
 function aiBid(G, seat, opts) {
   if (seat === 2 && BYV === 'new') { try { return brainBid(G, opts); } catch (e) { console.log('brainBid', e); } }
   return aiBidRules(G, seat, opts);
 }
+// ---------- المدرّب: تسجيل الصكات، تحليل لعبك، وإعادة الجولة مثل الفيديو ----------
+const COACH_KEY = 'rr7coach';
+function coachLoad() { try { const l = JSON.parse(localStorage.getItem(COACH_KEY) || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; } }
+function coachStore(rec) {
+  try {
+    const l = coachLoad().filter((x) => x.id !== rec.id);
+    l.unshift(rec);
+    let out = l.slice(0, 10), js = JSON.stringify(out);
+    while (js.length > 900000 && out.length > 1) { out = out.slice(0, -1); js = JSON.stringify(out); }
+    localStorage.setItem(COACH_KEY, js);
+  } catch (e) {}
+}
+// تسجيل جولة خلصت (من الصكة العادية أو الكأس)
+function coachRec(r) {
+  try {
+    if (!G || !G.init8 || !M) return;
+    if (!M.rec) M.rec = { id: Date.now(), ts: Date.now(), mode: cupOn ? 'cup' : matchMode, cup: cupOn ? CUP.stage + 1 : null, names: NAMES.slice(), me: PLAYER.name || 'أنت', rounds: [], final: null, won: null };
+    M.rec.names = NAMES.slice(); M.rec.names[0] = PLAYER.name || 'أنت';
+    const tr = G.tricks.map((t) => t.map((x) => x.seat + ':' + x.card.id));
+    if (G.trick && G.trick.length) tr.push(G.trick.map((x) => x.seat + ':' + x.card.id));
+    M.rec.rounds.push({
+      n: M.rec.rounds.length + 1, dealer: G.dealer, first5: (G.first5 || []).map((h) => h.map((c) => c.id)), exposed: G.exposed ? G.exposed.id : null,
+      bids: (G.bidLog || []).slice(0, 40), mode: G.mode, trump: G.trump || null, declarer: G.declarer, mult: G.mult || 1, locked: !!G.locked, ash: G.ash || null,
+      init8: G.init8, declared: (G.declared || []).map((d) => ({ seat: d.seat, type: d.type, cards: (d.cards || []).map((c) => c.id) })),
+      tricks: tr, eka: (G.ekaLog || []).slice(), add: r && r.add ? r.add.slice() : [0, 0], sc: M.scores.slice(), qayd: !!(r && r.qayd), sawa: !!(r && r.sawa)
+    });
+    coachStore(M.rec);
+  } catch (e) {}
+}
+function coachEnd(final, won) { try { if (M && M.rec) { M.rec.final = final; M.rec.won = won; coachStore(M.rec); } } catch (e) {} }
+
+// ---- التحليل: نقلب الطاولة (أنت تصير مكان بو يعقوب) ونستخدم نفس عقله ----
+const cRot = (s) => (s + 2) % 4;
+const cCard = (id) => ({ id, r: id.slice(0, -1), s: id.slice(-1) });
+function cBuild(R) {
+  const g = newRound({ scores: [0, 0], dealer: cRot(R.dealer), roundNo: 1, history: [], over: false });
+  g.dealer = cRot(R.dealer); g.mode = R.mode; g.trump = R.trump; g.declarer = cRot(R.declarer); g.mult = R.mult || 1; g.locked = R.locked;
+  g.exposed = R.exposed ? cCard(R.exposed) : null; g.ash = R.ash ? { by: cRot(R.ash.by), r: R.ash.r } : null;
+  g.hands = [0, 1, 2, 3].map((s) => R.init8[cRot(s)].map(cCard));
+  g.declared = (R.declared || []).map((d) => ({ seat: cRot(d.seat), type: d.type, cards: d.cards.map(cCard) }));
+  g.played = new Set(); g.trick = []; g.trickNo = 0; g.voids = [{}, {}, {}, {}];
+  const first = R.tricks.length ? cRot(+R.tricks[0][0].split(':')[0]) : nxt(g.dealer);
+  g.turn = first; g.leader = first;
+  return g;
+}
+function cEvalPlay(g, playedId) {
+  const L = legal(g, 2);
+  if (L.length <= 1) return { forced: true };
+  const rule = aiPlayRules(g, 2), ruleWhy = BY.why;
+  const smp = brSamples(g, 160);
+  if (!smp.length) return { forced: true };
+  const ev = new Map(L.map((c) => [c.id, 0])); let W = 0;
+  for (const sm of smp) {
+    W += sm.w;
+    for (const c of L) { const S = brState(g, sm.hands); brPlay(S, 2, S.hands[2].find((x) => x.id === c.id)); ev.set(c.id, ev.get(c.id) + sm.w * brFinish(S)); }
+  }
+  const e = (id) => ev.get(id) / W;
+  let best = L[0]; for (const c of L) if (e(c.id) > e(best.id)) best = c;
+  const delta = /شد حلة|ربّع|يسحب الحكم|أشكل/.test(ruleWhy) ? 99 : ruleWhy ? 4 : 1;
+  let rec = best, why = '';
+  if (rule && L.some((c) => c.id === rule.id) && e(rule.id) >= e(best.id) - delta) { rec = L.find((c) => c.id === rule.id); why = ruleWhy; }
+  else why = `بالحسبة: ${cTxt(best)} تجيب لكم أكثر بالمعدل (بفرق ${AR(Math.max(1, Math.round(e(best.id) - e(playedId))))} تقريباً).`;
+  { const fx = byAsoul(g, rec); if (fx && fx.id !== rec.id && ev.has(fx.id)) { rec = fx; why = BY.why; } }
+  const loss = Math.max(0, e(rec.id) - e(playedId));
+  return { rec: rec.id, why, loss, forced: false };
+}
+function cWhyText(w) {
+  // نحول كلام "بو يعقوب" (اللي يتكلم عن نفسه بالغايب) لكلام موجه لك
+  return String(w || '').replace(/^حسبها: /, 'بالحسبة: ').replace(/خويه/g, 'خويك').replace(/لخويه/g, 'لخويك');
+}
+function coachAnalyzeRound(R) {
+  const G0 = G, M0 = M, byw = BY.why;
+  const out = { plays: [], bid: null };
+  try {
+    const g = cBuild(R); G = g; M = g.M;
+    const sunF = R.mode === 'sun' ? 1 : 0.65;
+    let ti = 0;
+    for (const t of R.tricks) {
+      const led = t[0] ? +t[0].split(':')[0] : null;
+      if (R.eka && R.eka[ti] != null && led === R.eka[ti]) g.ekaSeat = cRot(R.eka[ti]);
+      for (const x of t) {
+        const [s0, id] = x.split(':'); const s = cRot(+s0);
+        const card = g.hands[s].find((c) => c.id === id); if (!card) break;
+        if (+s0 === 0) {
+          const a = cEvalPlay(g, id);
+          let mark = 'ok', note = '';
+          if (!a.forced && a.rec !== id) {
+            if (a.loss >= 4 * sunF) mark = 'bad'; else if (a.loss >= 1.5 * sunF) mark = 'meh';
+            if (mark !== 'ok') note = cWhyText(a.why) || `بالحسبة: ${cTxt(cCard(a.rec))} أحسن بالمعدل.`;
+          }
+          // ليش ما أككت: بديت بأكبر ورقة باقية (مو إكة) في الحكم وما قلت إكة، وخويك اضطر يقطع
+          if (g.mode === 'hokm' && !g.trick.length && card.r !== 'A' && card.s !== g.trump && g.ekaSeat !== 2) {
+            const uns = unseen(g, 2);
+            const pc = t.find((y) => +y.split(':')[0] === 2), pcard = pc ? cCard(pc.split(':')[1]) : null;
+            if (isMaster(g, 2, card, uns) && pcard && pcard.s === g.trump && card.s !== g.trump) { mark = 'bad'; a.rec = id; note = `<b>ليش ما أككت؟</b> ${cTxt(card)} كانت أكبر ورقة باقية، وما قلت إكة، فخويك اضطر يقطع بحكم على أكلتكم.`; }
+          }
+          out.plays.push({ t: ti, id, mark, rec: a.rec || null, note, loss: a.loss || 0, forced: !!a.forced });
+        }
+        applyPlay(g, s, card);
+        if (g.trick.length === 4) finishTrick(g);
+      }
+      ti++;
+    }
+    // الشرا: نقيّم أول قرار لك في الجولة الأولى من الشرا
+    try {
+      const myBid = (R.bids || []).find((b) => b[0] === 0);
+      if (myBid && R.first5 && R.first5[0] && R.exposed) {
+        const gb = newRound({ scores: [0, 0], dealer: cRot(R.dealer), roundNo: 1, history: [], over: false });
+        gb.dealer = cRot(R.dealer); gb.exposed = cCard(R.exposed); gb.hands = [0, 1, 2, 3].map((s) => (R.first5[cRot(s)] || []).map(cCard));
+        G = gb;
+        const t = myBid[1], ex = gb.exposed;
+        const es = brBidEV(gb, 'sun', null, 2, 90), eh = ex.r === 'A' && false ? -99 : brBidEV(gb, 'hokm', ex.s, 2, 90);
+        const r1 = R.bids.findIndex((b) => b[0] === 0) < 4;
+        const sunOk = es > BR_TH.sun + 1, hOk = eh > BR_TH.hokm;
+        const best = sunOk && (!hOk || es >= eh) ? 'sun' : hOk ? 'hokm' : 'pass';
+        const nm = { sun: 'صن', hokm: 'حكم ' + SNAME[ex.s], pass: 'بس' };
+        const said = t === 'صن' ? 'sun' : /^حكم/.test(t) ? 'hokm' : t === 'أشكل' ? 'ashkal' : 'pass';
+        let mark = 'ok', note = '';
+        if (!r1 || said === 'ashkal') note = `قلت <b>${esc(t)}</b>.`;
+        else if (said === best) note = `قلت <b>${esc(t)}</b>: صح، ورقك ${said === 'pass' ? 'ما يستاهل شرا' : 'يستاهل'}.`;
+        else if (said === 'pass') { const v = Math.max(es, eh); if (v > (best === 'sun' ? es : eh) - 0.1 && v >= 3) { mark = 'meh'; note = `قلت <b>بس</b>، وورقك كان يستاهل <b>${nm[best]}</b> (تقريباً +${AR(Math.round(v))} بالمعدل).`; } else note = `قلت <b>بس</b>: مقبول.`; }
+        else { const v = said === 'sun' ? es : eh; if (v < 0) { mark = v < -4 ? 'bad' : 'meh'; note = `قلت <b>${esc(t)}</b>، والشرا كان خطر على ورقك (تقريباً ${AR(Math.round(v))} بالمعدل). الأحسن: <b>${nm[best]}</b>.`; } else note = `قلت <b>${esc(t)}</b>: مقبول، و${nm[best]} كان ممكن يكون أحسن شوي.`; }
+        out.bid = { mark, note };
+      }
+    } catch (e) {}
+  } catch (e) { out.err = String(e); }
+  finally { G = G0; M = M0; BY.why = byw; }
+  const sc = out.plays.filter((p) => !p.forced);
+  out.acc = sc.length ? Math.round((sc.reduce((t, p) => t + (p.mark === 'ok' ? 1 : p.mark === 'meh' ? 0.5 : 0), 0) / sc.length) * 100) : null;
+  out.bad = out.plays.filter((p) => p.mark === 'bad').length; out.meh = out.plays.filter((p) => p.mark === 'meh').length;
+  out.lost = Math.round(out.plays.filter((p) => p.mark !== 'ok').reduce((t, p) => t + p.loss, 0));
+  out.v = 1;
+  return out;
+}
+function coachEnsure(rec, ri) {
+  rec.an = rec.an || [];
+  if (!rec.an[ri] || rec.an[ri].v !== 1) { rec.an[ri] = coachAnalyzeRound(rec.rounds[ri]); coachStore(rec); }
+  return rec.an[ri];
+}
+function coachMatchAcc(rec) {
+  const a = (rec.an || []).filter((x) => x && x.acc != null);
+  return a.length ? Math.round(a.reduce((t, x) => t + x.acc, 0) / a.length) : null;
+}
+
+// ---- الشاشات ----
+const COACH_CSS = `#coach{position:absolute;inset:0;z-index:300;display:none;flex-direction:column;gap:10px;padding:10px 12px 14px;overflow:auto;background:radial-gradient(70% 34% at 50% 10%,rgba(63,216,230,.22),transparent 70%),radial-gradient(130% 80% at 50% 0%,#1d3f86,#0d1f4a 55%,#060d26);font-family:Cairo,sans-serif}
+#coach .ch{display:flex;align-items:center;gap:10px}#coach .ch b{flex:1;text-align:center;color:#f2c94c;font:900 22px Cairo}#coach .ch .gb{height:38px;padding:0 14px;font-size:14px}#coach .ch span{width:62px}
+#coach .sub{color:#cfe3ff;opacity:.85;text-align:center;font:600 13px Cairo;margin-top:-6px}
+#coach .empty{color:#cfe3ff;text-align:center;font:600 15px/1.9 Cairo;margin-top:40px}
+.cr{background:#fbf7ee;border-radius:16px;padding:10px 12px;box-shadow:0 6px 14px rgba(0,0,0,.3);display:flex;align-items:center;gap:10px;color:#1d1d20;border:0;width:100%;text-align:right;cursor:pointer;font-family:Cairo}
+.cr .ct{flex:1;min-width:0}.cr .ct b{display:block;font:800 16px Cairo}.cr .ct small{display:block;color:#6b5f48;font:600 12px/1.6 Cairo}
+.cr .sc{text-align:center;font:900 15px Cairo}.cr .sc small{display:block;font:700 11px Cairo}
+.c-win{color:#2f8a2a}.c-loss{color:#c8302c}.cr .ar{color:#a08a5c;font-size:20px}
+.acc{min-width:54px;height:54px;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;font:900 15px Cairo;color:#fff;background:#8d97a3}
+.acc small{font:700 9px Cairo;opacity:.9}.a-g{background:#2f8a2a}.a-y{background:#c9921e}.a-r{background:#c8302c}
+.mtag{display:inline-block;white-space:nowrap;line-height:18px;font:800 11px Cairo;padding:1px 8px;border-radius:9px;margin:0 0 2px}.t-sun{background:#ffe9a8;color:#7a5a00}.t-hokm{background:#d8e7ff;color:#1d3f86}
+/* الإعادة */
+#rp{position:absolute;inset:0;z-index:310;display:none;flex-direction:column;background:#0d1f4a;font-family:Cairo,sans-serif}
+#rp .rh{display:flex;align-items:center;gap:8px;padding:8px 10px 4px}#rp .rh .gb{height:36px;padding:0 12px;font-size:13px}#rp .rh b{flex:1;text-align:center;color:#f2c94c;font:900 18px Cairo}
+#rp .rinfo{color:#cfe3ff;text-align:center;font:700 12.5px Cairo;padding:0 8px}
+#rp .rchips{display:flex;gap:6px;overflow-x:auto;padding:6px 10px;scrollbar-width:none}#rp .rchips::-webkit-scrollbar{display:none}
+#rp .rchips button{flex:none;min-width:44px;height:34px;border-radius:12px;border:2px solid transparent;font:800 13px Cairo;color:#fff;background:#2a3f6e;cursor:pointer}
+#rp .rchips button.on{border-color:#f2c94c}
+#rp .tbl{position:relative;flex:1;min-height:360px;margin:2px 8px;border-radius:18px;overflow:hidden;background:radial-gradient(80% 70% at 50% 50%,#2f6b3e,#1d4a2a 70%,#143720);box-shadow:inset 0 0 0 3px rgba(255,255,255,.08)}
+#rp .card{transition:transform .32s cubic-bezier(.2,.8,.2,1),opacity .25s;cursor:default}
+#rp .card.dim{filter:brightness(.92)}
+#rp .card.best{box-shadow:0 0 0 3px #3fd8e6,0 0 18px #3fd8e6}
+#rp .card.mine{box-shadow:0 0 0 3px #f2c94c,0 0 14px rgba(242,201,76,.8)}
+#rp .bk2{position:absolute;width:30px;height:42px;border-radius:5px;background:linear-gradient(135deg,#7a2430,#4a121a);box-shadow:0 2px 4px rgba(0,0,0,.4),inset 0 0 0 2px rgba(255,255,255,.18)}
+#rp .nmt{position:absolute;transform:translate(-50%,-50%);background:rgba(0,0,0,.55);color:#fff;font:800 12px Cairo;padding:2px 9px;border-radius:9px;white-space:nowrap;z-index:5}
+#rp .nmt.dl::after{content:' • الموزع';color:#f2c94c}#rp .nmt.by{background:#c6972f;color:#1d1d20}
+#rp .rb{position:absolute;transform:translate(-50%,-50%);background:#fff;color:#1d1d20;font:900 14px Cairo;padding:4px 12px;border-radius:12px;box-shadow:0 4px 10px rgba(0,0,0,.35);z-index:20;white-space:nowrap}
+#rp .rb.g{background:#f2c94c}
+#rp .cbox{margin:6px 10px 0;border-radius:14px;padding:7px 11px;font:600 13px/1.7 Cairo;color:#1d1d20;background:#fbf7ee;height:70px;overflow:auto;box-sizing:border-box;flex:none}#rp .cbox.hint{background:rgba(255,255,255,.08);color:#cfe3ff;border:1.5px dashed rgba(255,255,255,.2);display:flex;align-items:center;justify-content:center;text-align:center}
+#rp .cbox.bad{background:#fff3f1;border:2px solid #e3a49b}#rp .cbox.meh{background:#fff8e6;border:2px solid #ecd28f}#rp .cbox.ok{background:#eef8ec;border:2px solid #b9dfb2}
+#rp .ctl{display:flex;align-items:center;justify-content:center;gap:6px;padding:8px 8px 4px}
+#rp .ctl .gb{height:44px;min-width:44px;padding:0 10px;font-size:16px}#rp .ctl .gb.gold{min-width:58px}
+#rp .ctl2{display:flex;gap:6px;justify-content:center;padding:2px 8px 10px}#rp .ctl2 .gb{height:34px;padding:0 10px;font-size:12.5px}
+#rp .prog{height:4px;margin:0 12px;border-radius:2px;background:rgba(255,255,255,.15);overflow:hidden}#rp .prog i{display:block;height:100%;background:#f2c94c;width:0}`;
+(() => { try { const st = document.createElement('style'); st.textContent = COACH_CSS; document.head.appendChild(st); ['coach', 'rp'].forEach((id) => { if (!document.getElementById(id)) { const d = document.createElement('div'); d.id = id; document.getElementById('stage').appendChild(d); } }); } catch (e) {} })();
+const cAccHTML = (v) => `<div class="acc ${v == null ? '' : v >= 85 ? 'a-g' : v >= 70 ? 'a-y' : 'a-r'}">${v == null ? '—' : AR(v) + '٪'}<small>دقتك</small></div>`;
+function cWhen(ts) {
+  const d = new Date(ts), now = new Date();
+  const day = d.toDateString() === now.toDateString() ? 'اليوم' : d.toDateString() === new Date(now - 864e5).toDateString() ? 'أمس' : AR(d.getDate()) + '/' + AR(d.getMonth() + 1);
+  const h = d.getHours(), m = d.getMinutes();
+  return `${day} ${AR(((h + 11) % 12) + 1)}:${AR(String(m).padStart(2, '0'))} ${h < 12 ? 'ص' : 'م'}`;
+}
+const cModeName = (rec) => (rec.mode === 'cup' ? 'الكأس • المرحلة ' + AR(rec.cup || 1) : rec.mode === 'friendly' ? 'ودية' : 'مصنف');
+const cBuyName = (R) => (R.mode === 'sun' ? 'صن' + (R.ash ? ' (أشكل)' : '') : 'حكم ' + SNAME[R.trump]);
+function openCoach() {
+  const el = $('coach'); const list = coachLoad();
+  el.innerHTML = `<div class="ch"><button class="gb" id="coBack">رجوع</button><b>المدرّب</b><span></span></div>
+    <div class="sub">آخر ${AR(10)} صكات • اختر صكة تحللها</div>
+    ${list.length ? list.map((rec, i) => {
+      const acc = coachMatchAcc(rec), f = rec.final || (rec.rounds.length ? rec.rounds[rec.rounds.length - 1].sc : [0, 0]);
+      const done = rec.final != null, won = rec.won;
+      const sc = rec.mode === 'cup' ? `${AR((rec.rounds || []).filter((r) => r.add[0] > r.add[1]).length)} فوز` : `${AR(f[0])} - ${AR(f[1])}`;
+      return `<button class="cr" data-i="${i}">${cAccHTML(acc)}<div class="ct"><b>${cModeName(rec)}</b><small>${cWhen(rec.ts)} • ${AR(rec.rounds.length)} جولات${done ? '' : ' • ما كملت'}</small></div><div class="sc ${done ? (won ? 'c-win' : 'c-loss') : ''}">${sc}<small>${done ? (won ? 'فزنا' : 'خسرنا') : ''}</small></div><span class="ar">‹</span></button>`;
+    }).join('') : '<div class="empty">ما فيه صكات للحين.<br>العب صكة، وبعدها ترجع هنا وتحللها.</div>'}`;
+  el.style.display = 'flex'; $('start').style.display = 'none';
+  $('coBack').onclick = () => { el.style.display = 'none'; showStart(); };
+  el.querySelectorAll('[data-i]').forEach((b) => (b.onclick = () => { ac(); SFX.pop(); openCoachMatch(+b.dataset.i); }));
+}
+function openCoachMatch(i) {
+  const el = $('coach'); const list = coachLoad(); const rec = list[i]; if (!rec) return openCoach();
+  const f = rec.final;
+  el.innerHTML = `<div class="ch"><button class="gb" id="coBack">رجوع</button><b>صكة ${cModeName(rec)}</b><span></span></div>
+    <div class="sub">${cWhen(rec.ts)}${f ? ` • <span class="${rec.won ? 'c-win' : 'c-loss'}">${rec.won ? 'فزنا' : 'خسرنا'} ${rec.mode === 'cup' ? '' : AR(f[0]) + ' - ' + AR(f[1])}</span>` : ''}</div>
+    <div id="coRows">${rec.rounds.map((R, ri) => `<button class="cr" data-r="${ri}" style="margin-bottom:10px">${cAccHTML(rec.an && rec.an[ri] ? rec.an[ri].acc : null)}<div class="ct"><b>الجولة ${AR(ri + 1)}</b><small><span class="mtag t-${R.mode}">${cBuyName(R)}</span> المشتري: ${esc(R.declarer === 0 ? 'أنت' : rec.names[R.declarer])}<br><span class="cnote">${rec.an && rec.an[ri] ? cRowNote(rec.an[ri]) : 'جاري التحليل…'}</span></small></div><div class="sc ${R.add[0] > R.add[1] ? 'c-win' : 'c-loss'}">${AR(Math.max(R.add[0], R.add[1]))}<small>${R.add[0] > R.add[1] ? 'لنا' : 'لهم'}</small></div><span class="ar">‹</span></button>`).join('')}</div>`;
+  el.style.display = 'flex';
+  $('coBack').onclick = () => openCoach();
+  el.querySelectorAll('[data-r]').forEach((b) => (b.onclick = () => { ac(); SFX.pop(); openReplay(i, +b.dataset.r); }));
+  // نحلل الجولات واحدة واحدة عشان الشاشة ما تعلق
+  let ri = 0;
+  const step = () => {
+    if (el.style.display === 'none' || ri >= rec.rounds.length) return;
+    const btn = el.querySelector(`[data-r="${ri}"]`);
+    if (btn && !(rec.an && rec.an[ri] && rec.an[ri].v === 1)) {
+      const an = coachEnsure(rec, ri);
+      btn.querySelector('.acc').outerHTML = cAccHTML(an.acc);
+      btn.querySelector('.cnote').innerHTML = cRowNote(an);
+    }
+    ri++; setTimeout(step, 30);
+  };
+  setTimeout(step, 60);
+}
+function cRowNote(an) {
+  if (!an || an.err) return 'ما قدرت أحللها';
+  if (an.acc == null) return 'ما لعبت ورق في هالجولة';
+  if (!an.bad && !an.meh) return '✅ كل لعبك صح';
+  return [an.bad ? `❌ ${AR(an.bad)} ${an.bad === 1 ? 'غلطة' : 'أغلاط'}` : '', an.meh ? `⚠️ ${AR(an.meh)} أحسن منها` : ''].filter(Boolean).join(' • ');
+}
+// ---- الإعادة ----
+const RP = { rec: null, i: 0, ri: 0, steps: [], k: 0, play: false, t: null, show: true, speed: 1, an: null };
+function rpSteps(R) {
+  const st = [{ k: 'deal' }];
+  for (const b of R.bids || []) st.push({ k: 'bid', s: b[0], t: b[1] });
+  st.push({ k: 'full' });
+  R.tricks.forEach((t, ti) => {
+    t.forEach((x, pi) => { const [s, id] = x.split(':'); st.push({ k: 'play', s: +s, id, ti, pi }); });
+    if (t.length === 4) st.push({ k: 'win', ti });
+  });
+  st.push({ k: 'end' });
+  return st;
+}
+function openReplay(i, ri) {
+  const list = coachLoad(); const rec = list[i]; if (!rec || !rec.rounds[ri]) return;
+  RP.rec = rec; RP.i = i; RP.ri = ri; RP.steps = rpSteps(rec.rounds[ri]); RP.k = 0; RP.play = false; clearTimeout(RP.t);
+  RP.an = coachEnsure(rec, ri);
+  const el = $('rp');
+  el.innerHTML = `<div class="rh"><button class="gb" id="rpBack">رجوع</button><b id="rpT"></b><button class="gb" id="rpEye">👁 الكل</button></div>
+    <div class="rinfo" id="rpInfo"></div>
+    <div class="rchips" id="rpChips">${rec.rounds.map((R, k) => { const a = rec.an && rec.an[k]; const v = a ? a.acc : null; return `<button data-c="${k}" class="${k === ri ? 'on' : ''}" style="background:${v == null ? '#2a3f6e' : v >= 85 ? '#2f8a2a' : v >= 70 ? '#c9921e' : '#c8302c'}">ج${AR(k + 1)}</button>`; }).join('')}</div>
+    <div class="tbl" id="rpTbl"></div>
+    <div class="prog"><i id="rpProg"></i></div>
+    <div class="cbox" id="rpBox"></div>
+    <div class="ctl"><button class="gb" id="rpPrevR" aria-label="الجولة السابقة">⏭</button><button class="gb" id="rpPrev" aria-label="رجوع خطوة">⏩</button><button class="gb gold" id="rpPlay" aria-label="تشغيل">▶</button><button class="gb" id="rpNext" aria-label="خطوة">⏪</button><button class="gb" id="rpNextR" aria-label="الجولة الجاية">⏮</button></div>
+    <div class="ctl2"><button class="gb" id="rpMis">الغلطة الجاية</button><button class="gb" id="rpSpd">السرعة ×١</button></div>`;
+  el.style.display = 'flex';
+  // الأزرار بالعربي: اليمين = قبل، اليسار = بعد (نقلبها عشان تمشي مع اتجاه القراءة)
+  $('rpBack').onclick = () => { rpStop(); el.style.display = 'none'; openCoachMatch(RP.i); };
+  $('rpEye').onclick = () => { RP.show = !RP.show; $('rpEye').textContent = RP.show ? '👁 الكل' : '🙈 ورقي بس'; rpRender(); };
+  $('rpPlay').onclick = () => { if (RP.play) rpStop(); else rpStart(); };
+  $('rpNext').onclick = () => { rpStop(); rpGo(RP.k + 1); };
+  $('rpPrev').onclick = () => { rpStop(); rpGo(RP.k - 1); };
+  $('rpNextR').onclick = () => { if (RP.ri + 1 < RP.rec.rounds.length) openReplay(RP.i, RP.ri + 1); };
+  $('rpPrevR').onclick = () => { if (RP.ri > 0) openReplay(RP.i, RP.ri - 1); };
+  $('rpSpd').onclick = () => { RP.speed = RP.speed === 1 ? 2 : 1; $('rpSpd').textContent = 'السرعة ×' + AR(RP.speed); };
+  $('rpMis').onclick = () => {
+    rpStop();
+    const marks = RP.an.plays.filter((p) => p.mark !== 'ok');
+    const idx = RP.steps.findIndex((s, k) => k > RP.k && s.k === 'play' && s.s === 0 && marks.some((p) => p.t === s.ti && p.id === s.id));
+    if (idx >= 0) rpGo(idx); else toast('ما فيه أغلاط بعدها في هالجولة', 1600);
+  };
+  el.querySelectorAll('[data-c]').forEach((b) => (b.onclick = () => openReplay(RP.i, +b.dataset.c)));
+  const ch = el.querySelector('[data-c].on'); if (ch) ch.scrollIntoView({ inline: 'center', block: 'nearest' });
+  $('rpSpd').textContent = 'السرعة ×' + AR(RP.speed);
+  rpRender();
+}
+function rpStop() { RP.play = false; clearTimeout(RP.t); const b = $('rpPlay'); if (b) b.textContent = '▶'; }
+function rpStart() {
+  if (RP.k >= RP.steps.length - 1) RP.k = 0;
+  RP.play = true; $('rpPlay').textContent = '⏸';
+  const tick = () => {
+    if (!RP.play) return;
+    if (RP.k >= RP.steps.length - 1) { rpStop(); return; }
+    rpGo(RP.k + 1, true);
+    const s = RP.steps[RP.k];
+    const p = s.k === 'play' && s.s === 0 ? RP.an.plays.find((x) => x.t === s.ti && x.id === s.id) : null;
+    if (p && p.mark !== 'ok') { rpStop(); return; } // المدرب يوقف عند غلطتك
+    RP.t = setTimeout(tick, (s.k === 'win' ? 1000 : s.k === 'bid' ? 750 : s.k === 'deal' || s.k === 'full' ? 900 : 700) / RP.speed);
+  };
+  RP.t = setTimeout(tick, 250);
+}
+function rpGo(k, auto) {
+  RP.k = Math.max(0, Math.min(RP.steps.length - 1, k));
+  rpRender();
+  const s = RP.steps[RP.k];
+  if (!auto && s.k === 'play') { try { SFX.pop(); } catch (e) {} }
+}
+function rpRender() {
+  const rec = RP.rec, R = rec.rounds[RP.ri], st = RP.steps, k = RP.k, cur = st[k];
+  const tbl = $('rpTbl'); if (!tbl) return;
+  const nm = (s) => (s === 0 ? rec.names[0] || 'أنت' : rec.names[s] || '');
+  $('rpT').textContent = 'الجولة ' + AR(RP.ri + 1);
+  const full = st.slice(0, k + 1).some((x) => x.k === 'full');
+  $('rpInfo').innerHTML = full ? `${cBuyName(R)} • المشتري: ${esc(nm(R.declarer))}${R.mult > 1 ? ' • مدبّلة ×' + AR(R.mult) : ''} • الأرض ${cTxt(cCard(R.exposed))}` : `الشرا • الأرض ${cTxt(cCard(R.exposed))}`;
+  // حالة الورق لين هالخطوة
+  const hands = [0, 1, 2, 3].map((s) => (full ? R.init8[s] : (R.first5[s] || [])).slice());
+  const played = new Set(); let trick = [], lastWin = null;
+  for (let j = 0; j <= k; j++) {
+    const x = st[j];
+    if (x.k === 'play') { played.add(x.id); if (x.pi === 0) trick = []; trick.push(x); }
+    if (x.k === 'win') { const t = R.tricks[x.ti].map((y) => { const [s, id] = y.split(':'); return { seat: +s, card: cCard(id) }; }); lastWin = winnerOf({ mode: R.mode, trump: R.trump }, t).seat; if (j < k) trick = []; }
+  }
+  if (cur.k !== 'win' && cur.k !== 'play' && trick.length === 4) trick = [];
+  const mineMark = cur.k === 'play' && cur.s === 0 ? RP.an.plays.find((x) => x.t === cur.ti && x.id === cur.id) : null;
+  const bestId = mineMark && mineMark.mark !== 'ok' ? mineMark.rec : null;
+  // صندوق المدرب (حجمه ثابت)
+  const box = $('rpBox'); let bx = '', cls = '';
+  if (mineMark) {
+    cls = mineMark.mark;
+    if (mineMark.mark === 'ok') bx = mineMark.forced ? '✅ ما عندك غيرها.' : `✅ لعبة صح: ${cTxt(cCard(cur.id))}.`;
+    else bx = `${mineMark.mark === 'bad' ? '❌' : '⚠️'} لعبت <b>${cTxt(cCard(cur.id))}</b>.${mineMark.rec && mineMark.rec !== cur.id ? ` <b>الأحسن: ${cTxt(cCard(mineMark.rec))}</b> (تلمع في يدك).` : ''} ${mineMark.note || ''}`;
+  } else if (cur.k === 'bid' && cur.s === 0 && RP.an.bid && RP.k === st.findIndex((x) => x.k === 'bid' && x.s === 0)) {
+    cls = RP.an.bid.mark; bx = (RP.an.bid.mark === 'ok' ? '✅ ' : RP.an.bid.mark === 'bad' ? '❌ ' : '⚠️ ') + RP.an.bid.note + ' <small style="opacity:.7">(تقديري)</small>';
+  } else if (cur.k === 'end') {
+    const a = RP.an; cls = a.bad ? 'bad' : a.meh ? 'meh' : 'ok';
+    bx = a.acc == null ? 'ما لعبت ورق في هالجولة.' : `دقتك في هالجولة <b>${AR(a.acc)}٪</b> • ${cRowNote(a)}${a.lost ? ` • ضاع تقريباً ${AR(a.lost)} نقطة` : ''}`;
+  }
+  if (!bx) { cls = 'hint'; bx = RP.k === 0 ? 'اضغط ▶ وتتفرج على الجولة، والمدرّب يوقف عند أغلاطك' : '&nbsp;'; }
+  box.className = 'cbox ' + cls; box.innerHTML = bx;
+  // الطاولة
+  const W = tbl.clientWidth || 374, Hh = tbl.clientHeight || 420, cx = W / 2, cy = Hh / 2 - 6;
+  const html = [];
+  const card = (c, x, y, sc, cl) => `<div class="card ${cl || ''}" style="transform:translate(${x - 31}px,${y - 44}px) scale(${sc});z-index:${Math.round(10 + x / 40)}">${cardHTML(c)}</div>`;
+  const myY = Hh - 42, topY = 40;
+  for (const s of [0, 1, 2, 3]) {
+    const h = sortHand({ mode: full ? R.mode : null, trump: R.trump }, hands[s].filter((id) => !played.has(id)).map(cCard));
+    const side = s === 1 ? W - 24 : 24;
+    if (s === 0 || RP.show) {
+      if (s === 0 || s === 2) {
+        const sc = s === 0 ? 0.74 : 0.46, gap = s === 0 ? 40 : 25, x0 = cx - ((h.length - 1) * gap) / 2;
+        h.forEach((c, j) => html.push(card(c, x0 + j * gap, s === 0 ? myY : topY, sc, c.id === bestId && s === 0 ? 'best' : '')));
+      } else {
+        const gap = 21, y0 = cy - ((h.length - 1) * gap) / 2;
+        h.forEach((c, j) => html.push(card(c, side, y0 + j * gap, 0.4, '')));
+      }
+    } else {
+      const n = h.length;
+      for (let j = 0; j < n; j++) {
+        const x = s === 2 ? cx - (n * 12) / 2 + j * 12 - 15 : side - 15, y = s === 2 ? topY - 21 : cy - (n * 10) / 2 + j * 10 - 21;
+        html.push(`<div class="bk2" style="left:${x}px;top:${y}px"></div>`);
+      }
+    }
+    const lx = s === 0 || s === 2 ? cx : s === 1 ? W - 44 : 44, ly = s === 0 ? myY - 46 : s === 2 ? topY + 38 : cy - 104;
+    html.push(`<div class="nmt${s === R.dealer ? ' dl' : ''}${full && s === R.declarer ? ' by' : ''}" style="left:${lx}px;top:${ly}px">${esc(nm(s))}</div>`);
+  }
+  const ctrP = { 0: [cx, cy + 44], 1: [cx + 54, cy], 2: [cx, cy - 44], 3: [cx - 54, cy] };
+  if (!full && R.exposed) html.push(card(cCard(R.exposed), cx, cy, 0.8, ''));
+  for (const x of trick) { const [tx, ty] = ctrP[x.s]; html.push(card(cCard(x.id), tx, ty, 0.7, x.s === 0 && cur.k === 'play' && cur.id === x.id ? 'mine' : '')); }
+  if (cur.k === 'bid') { const [bx2, by2] = cur.s === 0 ? [cx, myY - 80] : cur.s === 2 ? [cx, topY + 70] : cur.s === 1 ? [W - 74, cy - 60] : [74, cy - 60]; html.push(`<div class="rb${/^(بس|ولا|ثاني|ورق)$/.test(cur.t) ? '' : ' g'}" style="left:${bx2}px;top:${by2}px">${esc(cur.t)}</div>`); }
+  if (cur.k === 'win' && lastWin != null) html.push(`<div class="rb g" style="left:${cx}px;top:${cy}px">الأكلة ${lastWin === 0 ? 'لك' : 'لـ' + esc(nm(lastWin))}</div>`);
+  if (cur.k === 'end') html.push(`<div class="rb g" style="left:${cx}px;top:${cy}px">لنا ${AR(R.add[0])} • لهم ${AR(R.add[1])}</div>`);
+  tbl.innerHTML = html.join('');
+  $('rpProg').style.width = Math.round((k / (st.length - 1)) * 100) + '%';
+}
+
 // ---------- claim (سوا) ----------
 // سوا: تتأكد إن فريقك ياخذ كل الأكلات الباقية مهما لعب الخصم (بحث كامل على الورق المكشوف)
 function sawaValid(G, seat) {
@@ -1682,6 +2070,7 @@ function finishTrick(G) {
   G.tricks.push(G.trick.slice());
   G.trickNo++;
   if (G.trickNo === 8) { G.abnat[team(w.seat)] += 10; G.groundTeam = team(w.seat); }
+  if (G.ekaLog) G.ekaLog.push(G.ekaSeat == null ? null : G.ekaSeat);
   G.trick = []; G.ekaSeat = null; G.leadMaster = false;
   G.leader = w.seat; G.turn = w.seat;
   return w;
@@ -2249,6 +2638,7 @@ function renderChatLog() {
 // الشات للسوالف بس، مو لكلام اللعب (أول، بس، حكم، دبل، قيد…)
 function isTalk(t) { return t === 'اشتر عليها صن!' || !(VOX_BY_TXT[t] || /^حكم /.test(t) || t.includes(' + ') || t === '✓' || t === 'قيد!'); }
 function bubble(seat, text, gold, ms) {
+  try { if (G && G.bidLog && !G.played.size && !G.trick.length && !isTalk(text) && G.bidLog.length < 40) G.bidLog.push([seat, String(text)]); } catch (e) {}
   try { if (isTalk(text)) chatPush({ s: seat, n: nmS(seat), t: text }); } catch (e) {}
   const b = document.createElement('div'); b.className = 'bub' + (gold ? ' g' : ''); b.textContent = text;
   const [x, y] = seat === 0 ? [195, P.handY - 34] : P.seat[seat];
@@ -2290,7 +2680,7 @@ function updTop() {
   } else {
     $('lUs').textContent = 'لنا'; $('lTh').textContent = 'لهم';
     $('sUs').textContent = M.scores[0]; $('sTh').textContent = M.scores[1];
-    $('sub').textContent = (matchMode === 'friendly' ? 'ودية • ' : 'مصنف • ') + `الصكة ${AR(M.roundNo)}` + (G && G.mode ? ` • الأكلة ${AR(Math.min(8, G.trickNo + 1))}/٨` : '');
+    $('sub').textContent = (matchMode === 'friendly' ? 'ودية • ' : 'مصنف • ') + `الجولة ${AR(M.roundNo)}` + (G && G.mode ? ` • الأكلة ${AR(Math.min(8, G.trickNo + 1))}/٨` : '');
   }
   const ch = $('chip');
   if (G && G.mode) {
@@ -2682,7 +3072,7 @@ function qaydPick() {
     const tricks = G.tricks.map((tr, i) => ({ n: i + 1, cards: tr }));
     if (G.trick.length) tricks.push({ n: G.trickNo + 1, cards: G.trick.slice(), cur: true });
     $('modal').dataset.soft = '0';
-    $('pan').innerHTML = `<h2>قيدها</h2><div class="bd"><p class="note">اختر ورقة الخصم اللي تشك فيها. قيد صحيح = الصكة كاملة لكم، وقيد غلط = لهم.</p>
+    $('pan').innerHTML = `<h2>قيدها</h2><div class="bd"><p class="note">اختر ورقة الخصم اللي تشك فيها. قيد صحيح = الجولة كاملة لكم، وقيد غلط = لهم.</p>
       <div class="qlist">${tricks.length ? tricks.map((tr) => `<div class="qrow"><span class="qn">${tr.cur ? 'الحالية' : 'الأكلة ' + AR(tr.n)}</span><div class="qcs">${tr.cards.map((p) => `<button class="qc${team(p.seat) === 0 ? ' mine' : ''}" data-seat="${p.seat}" data-id="${p.card.id}" ${team(p.seat) === 0 ? 'disabled' : ''} style="color:${COL(p.card.s)}"><b>${p.card.r}</b>${suitSVG(p.card.s, 'ms')}<small>${esc(NAMES[p.seat])}</small></button>`).join('')}</div></div>`).join('') : '<p class="note">ما انلعب شي للحين</p>'}</div>
       <div class="acts"><button class="gb" id="qNo">إلغاء</button></div></div>`;
     $('modal').style.display = 'flex';
@@ -2895,7 +3285,7 @@ const BADGES = [
   { id: 'sun10', ic: 'crown', m: 'gold', r: 'play', n: 'صن الملوك', d: 'تفوز بصن شاريه أنت ١٠ مرات', c: '#d4a017', g: 'ص', need: 10, ct: 'sunW' },
   { id: 'hokm10', ic: 'gavel', m: 'gold', r: 'play', n: 'الحاكم', d: 'تفوز بحكم شاريه أنت ١٠ مرات', c: '#2c6fbb', g: 'ح', need: 10, ct: 'hokmW' },
   { id: 'k400', ic: 'four', m: 'gold', r: 'play', n: 'أربعمية', d: 'تشتري صن ومعك أربعمية', c: '#8e44ad', g: '٤' },
-  { id: 'dbl', ic: 'dbl', m: 'silver', r: 'play', n: 'دبّلها', d: 'تفوز بصكة مدبّلة', c: '#d35400', g: '×٢' },
+  { id: 'dbl', ic: 'dbl', m: 'silver', r: 'play', n: 'دبّلها', d: 'تفوز بجولة مدبّلة', c: '#d35400', g: '×٢' },
   { id: 'q1', ic: 'eye', m: 'bronze', r: 'qayd', n: 'عين الصقر', d: 'أول قيد صح', c: '#27ae60', g: 'ق' },
   { id: 'q10', ic: 'mag', m: 'gold', r: 'qayd', n: 'المحقق', d: '١٠ قيود صح', c: '#1e8449', g: 'ق', need: 10, ct: 'qayd' },
   { id: 'qsawa', ic: 'hook', m: 'silver', r: 'qayd', n: 'صيّاد السوا', d: 'تقيّد على سوا خاطئ', c: '#117a65', g: 'س' },
@@ -3119,8 +3509,8 @@ async function sendGift(gid, seat) {
 /* ---------- a round ---------- */
 const CHAT = { win: ['كفو', 'يا سلام', 'هذا هو', 'كفو أسطورتي!'], opp: ['زحف', 'يا حظك', 'لا تستهبلون'] };
 async function playHand() {
-  { const lb = 'الصكة ' + AR(M.roundNo); if (CHATLOG.length && CHATLOG[CHATLOG.length - 1].sep) CHATLOG.pop(); chatPush({ sep: lb }); }
-  G = newRound(M); G.mistake = cupOn ? cupMistake() : matchMode === 'friendly' ? 0.12 : rankMistake(); G.free = !cupOn && matchMode === 'ranked'; G.viol = []; G.qayd = null; G.log = []; ekaArmed = false; slamArmed = false;
+  { const lb = 'الجولة ' + AR(M.roundNo); if (CHATLOG.length && CHATLOG[CHATLOG.length - 1].sep) CHATLOG.pop(); chatPush({ sep: lb }); }
+  G = newRound(M); G.bidLog = []; G.ekaLog = []; G.mistake = cupOn ? cupMistake() : matchMode === 'friendly' ? 0.12 : rankMistake(); G.free = !cupOn && matchMode === 'ranked'; G.viol = []; G.qayd = null; G.log = []; ekaArmed = false; slamArmed = false;
   for (const [id] of els) dropCard(id);
   myHand = []; fan = [0, 0, 0, 0]; tableIds = []; exposedShown = false; sel = null; legalIds = null;
   renderFans(); setButtons([]); updTop(); setTags(); active(-1);
@@ -3274,6 +3664,7 @@ async function playRound() {
   await showSheet(r);
   await animScore(before, after);
   M.scores = after;
+  coachRec(r);
   if (r.kaboot === 0) M.kab = (M.kab || 0) + 1;
   try { bdgRound(r); } catch (e) {}
   if (!M.over) kfx(r.add[0] > r.add[1] ? 'rW' : 'rL', 0.9, r.add[0] > r.add[1] ? SFX.win : SFX.lose);
@@ -3367,7 +3758,7 @@ function aiSawa(G, s) {
 }
 function showSheet(r) {
   const nm = (k) => (k === 0 ? 'لنا' : 'لهم');
-  const title = r.qayd ? (r.qayd.wrong ? `قيد غلط — الصكة ${nm(1 - r.qayd.loser)}` : `قيد ${r.qayd.v.type} — الصكة ${nm(1 - r.qayd.loser)}`) : r.kaboot !== null ? `كبوت ${nm(r.kaboot)}` : r.declWon ? `${team(G.declarer) === 0 ? 'لنا' : 'لهم'} — المشتري كسب` : `خسر المشتري — الكل ${nm(1 - team(G.declarer))}`;
+  const title = r.qayd ? (r.qayd.wrong ? `قيد غلط — الجولة ${nm(1 - r.qayd.loser)}` : `قيد ${r.qayd.v.type} — الجولة ${nm(1 - r.qayd.loser)}`) : r.kaboot !== null ? `كبوت ${nm(r.kaboot)}` : r.declWon ? `${team(G.declarer) === 0 ? 'لنا' : 'لهم'} — المشتري كسب` : `خسر المشتري — الكل ${nm(1 - team(G.declarer))}`;
   const pj = (k) => (r.projTeam === k && r.projPts ? AR(r.projPts) + '<br><span style="font-size:11px;color:#7a6f5c">' + G.declared.filter((d) => team(d.seat) === k).map((d) => PNAME[d.type]).join(' + ') + '</span>' : '—');
   const mult = G.gahwa ? 'قهوة' : G.mult > 1 ? ['', '', 'دبل', 'ثري', 'فور'][G.mult] : '';
   const html = `<h2>النشرة</h2><div class="bd"><p class="note">${G.mode === 'sun' ? 'صن' : 'حكم ' + SNAME[G.trump]}${mult ? ' • ' + mult : ''} — ${title}</p>
@@ -3382,7 +3773,7 @@ function showSheet(r) {
 }
 function historyHTML() {
   const rows = M.history.map((h) => `<tr><td>${AR(h.n)} ${h.mode === 'sun' ? 'صن' : 'حكم'}</td><td>${AR(h.add[0])}</td><td>${AR(h.add[1])}</td></tr>`).join('');
-  return `<h2>النشرة</h2><div class="bd"><table><tr><th>الصكة</th><th>لنا</th><th>لهم</th></tr>${rows || '<tr><td colspan="3" style="text-align:center;color:#7a6f5c">ما فيه صكات للحين</td></tr>'}<tr class="tot"><td>المجموع</td><td>${AR(M.scores[0])}</td><td>${AR(M.scores[1])}</td></tr></table><p class="note">اللعب لين ١٥٢</p></div>`;
+  return `<h2>النشرة</h2><div class="bd"><table><tr><th>الجولة</th><th>لنا</th><th>لهم</th></tr>${rows || '<tr><td colspan="3" style="text-align:center;color:#7a6f5c">ما فيه جولات للحين</td></tr>'}<tr class="tot"><td>المجموع</td><td>${AR(M.scores[0])}</td><td>${AR(M.scores[1])}</td></tr></table><p class="note">اللعب لين ١٥٢</p></div>`;
 }
 
 /* ---------- match ---------- */
@@ -3396,6 +3787,7 @@ async function runMatch(mode) {
   updTopSafe();
   while (!M.over) await playRound();
   const won = M.scores[0] > M.scores[1];
+  coachEnd(M.scores.slice(), won);
   kfx(won ? 'gW' : 'gL', 0.9, won ? SFX.big : SFX.lose);
   const v = matchMode === 'ranked' ? await rankResult(won) : await _oldEnd(won);
   if (v === 1) runMatch(); else showStart();
@@ -3558,7 +3950,7 @@ function showStart() {
   <div class="ht">
     <button class="gb tb" id="hSnd" aria-label="الصوت"><svg viewBox="0 0 24 24" fill="none" stroke="#f3f0e8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>${muted ? 'مقفل' : 'الصوت'}</button>
     <div style="flex:1"></div>
-    <div style="display:flex;gap:6px"><button class="gb tb" id="hShop" aria-label="المتجر"><svg viewBox="0 0 24 24" fill="none" stroke="#f3f0e8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9l1.5-5h13L20 9M4 9h16v2a3 3 0 0 1-5.3 2 3 3 0 0 1-5.4 0A3 3 0 0 1 4 11z"/><path d="M5.5 13.5V20h13v-6.5M10 20v-4h4v4"/></svg>المتجر</button><button class="gb tb" id="hStats" aria-label="سجلي"><svg viewBox="0 0 24 24" fill="none" stroke="#f3f0e8" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>سجلي</button><button class="gb tb" id="hVox" aria-label="التسجيلات"><svg viewBox="0 0 24 24" fill="none" stroke="#f3f0e8" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>التسجيلات</button><button class="gb tb" id="bLb" aria-label="المتصدرين"><svg viewBox="0 0 24 24" fill="none" stroke="#f2c94c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4c0 3 1.5 4.5 3.5 5M17 6h3c0 3-1.5 4.5-3.5 5"/></svg>المتصدرين</button></div>
+    <div style="display:flex;gap:6px"><button class="gb tb" id="hCoach" aria-label="المدرّب"><svg viewBox="0 0 24 24" fill="none" stroke="#3fd8e6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M10 9l4 2-4 2z" fill="#3fd8e6"/><path d="M8 21h8"/></svg>المدرّب</button><button class="gb tb" id="hShop" aria-label="المتجر"><svg viewBox="0 0 24 24" fill="none" stroke="#f3f0e8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9l1.5-5h13L20 9M4 9h16v2a3 3 0 0 1-5.3 2 3 3 0 0 1-5.4 0A3 3 0 0 1 4 11z"/><path d="M5.5 13.5V20h13v-6.5M10 20v-4h4v4"/></svg>المتجر</button><button class="gb tb" id="hStats" aria-label="سجلي"><svg viewBox="0 0 24 24" fill="none" stroke="#f3f0e8" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>سجلي</button><button class="gb tb" id="hVox" aria-label="التسجيلات"><svg viewBox="0 0 24 24" fill="none" stroke="#f3f0e8" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>التسجيلات</button><button class="gb tb" id="bLb" aria-label="المتصدرين"><svg viewBox="0 0 24 24" fill="none" stroke="#f2c94c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4c0 3 1.5 4.5 3.5 5M17 6h3c0 3-1.5 4.5-3.5 5"/></svg>المتصدرين</button></div>
   </div>
   <img class="hlogo" src="${LOGO_URL}" alt="الورشة">
   <div class="prof">
@@ -3579,6 +3971,7 @@ function showStart() {
   $('hSnd').onclick = () => { ac(); muted = !muted; showStart(); };
   $('hVox').onclick = () => { ac(); st.style.display = 'none'; voxTab = 0; openVox(); };
   if ($('hBdg')) $('hBdg').onclick = () => $('hStats').click();
+  $('hCoach').onclick = () => { ac(); SFX.pop(); openCoach(); };
   $('hShop').onclick = () => { ac(); st.style.display = 'none'; shopTab = 'back'; openShop(); };
   $('bName').onclick = () => acctModal();
   if ($('bLb')) $('bLb').onclick = () => { ac(); SFX.pop(); lbModal(); };
@@ -3608,7 +4001,7 @@ function rulesModal() {
   <p><b>قبلك:</b> إذا أحد اشترى صن (بالجولة الأولى أو الثانية، أو صن فوق حكم)، أي خصم دوره قبله بالشرا يقدر يقول قبلك وياخذها لفريقه، حتى لو قال بس. وبعدها اللي من الفريق الثاني ودوره قبل اللي أخذها يقدر يرجع يقول قبلك. ما تنقال على الخوي، ولا على أشكل، ولا فيه صن فوق حكم ثاني.</p>
   <p><b>حكم يقلب صن:</b> إذا قلت حكم وما أحد اشترى صن فوقك، تقدر تقلب حكمك صن بنفسك. تستخدمها عشان توري خويك إن الورقة قوتك، أو فخ للخصم.</p>
   <p><b>الأرض إكة:</b> إذا ورقة الأرض إكة ما يصير أحد يقول أشكل، ولا يصير المشتري يقلب حكمه صن. وإذا انشرت حكم، بس الأول (اللي على يمين الموزع) يقدر يشتريها صن.</p>
-  <p><b>اللعب المصنف حر:</b> تقدر تلعب أي ورقة، بس انتبه — الخصم ممكن يقيّد عليك. وانت تقدر تقيّد عليهم من زر قيدها: قيد صحيح = الصكة كاملة لكم، وقيد غلط = لهم. أنواع القيد: قاطع، ما دق بحكم، ما كبر بحكم، ربّع في الدبل، سوا خاطئ.</p>
+  <p><b>اللعب المصنف حر:</b> تقدر تلعب أي ورقة، بس انتبه — الخصم ممكن يقيّد عليك. وانت تقدر تقيّد عليهم من زر قيدها: قيد صحيح = الجولة كاملة لكم، وقيد غلط = لهم. أنواع القيد: قاطع، ما دق بحكم، ما كبر بحكم، ربّع في الدبل، سوا خاطئ.</p>
   <p><b>الدبل:</b> يكون قبل تكملة التوزيع، يعني كل واحد يقرر وهو شايف ٥ أوراق بس. في الحكم المدبّل يختار مقفل أو مفتوح. المشتري يقول قُبل أو ثري (الثري دايمًا مفتوح). بعدها فور مقفل أو مفتوح، وآخرها القهوة: اللي يكسب الصكة ياخذ القيم كامل. المقفل: فريق المشتري ما يبدأ بالحكم إلا إذا ما عنده غيره.</p>
   <p><b>كاشو:</b> إذا أول ٥ أوراق جتك بدون إكة ولا عشرة ولا صورة، تقدر تقول كاشو. قبل الشرا: نفس الموزع يعيد التوزيع. بعد الشرا: التوزيع ينتقل للي بعده. وما أحد ياخذ نقاط.</p>
   <p><b>اللعب:</b> اضغط الورقة مرة ترتفع، ومرة ثانية تلعبها.</p>${CREDITS_HTML}</div>`);
@@ -3757,11 +4150,13 @@ async function runCup() {
       const r = await playHand();
       if (!r || r.redeal) { M.roundNo--; continue; }
       await showSheet(r);
+      coachRec(r);
       const won = r.winner === 0;
       if (won) { CUP.wins++; kfx('rW', 0.9, SFX.win); } else { CUP.hearts--; kfx('rL', 0.9, SFX.lose); }
       cupSave(); updTop();
       if (CUP.wins < 5 && CUP.hearts > 0) await roundResult(won);
     }
+    coachEnd([CUP.wins, 5 - CUP.hearts], CUP.hearts > 0);
     for (const [id] of els) dropCard(id);
     myHand = []; fan = [0, 0, 0, 0]; renderFans(); setButtons([]); $('chip').style.display = 'none';
     if (CUP.hearts <= 0) {
@@ -3811,7 +4206,7 @@ function openMiss() {
   const mine = BY.plays.filter((p) => p.s === 2);
   const rd = mine.length ? mine[mine.length - 1].rd : null;
   const list = mine.filter((p) => p.rd === rd);
-  if (!list.length || !G || !G.init8) { toast('ما لعب ' + PARTNER_NAME + ' ورق في هالصكة للحين', 1800); return; }
+  if (!list.length || !G || !G.init8) { toast('ما لعب ' + PARTNER_NAME + ' ورق في هالجولة للحين', 1800); return; }
   let pick = list.length - 1;
   const cardTxt = (c) => SYM[c.s] + ' ' + (RNM[c.r] || c.r);
   HOLD = 1; $('tsec') && $('turn').classList.add('held');
@@ -4209,7 +4604,7 @@ function syncNote(t, ok) { SYNC = [t, !!ok]; const n = $('syncNote'); if (n) { n
 const FB_CFG = {"apiKey":"AIzaSyCcWihc-wA2fIvpeBWdOsJYI15s_A_6U84","authDomain":"warsha-d5867.firebaseapp.com","projectId":"warsha-d5867","storageBucket":"warsha-d5867.firebasestorage.app","messagingSenderId":"876098112290","appId":"1:876098112290:web:896c69ee64740cc652737b"};
 const CREDITS_HTML = `<div class="crd"><b>شكر وحقوق</b><p>بعض الأصوات المستخدمة في اللعبة من تطبيق كملنا.</p><p>هذا العمل غير ربحي، والهدف منه التعلم على البرمجة والتعامل مع الذكاء الاصطناعي.</p></div>`;
 const SEED_ANSARI = {"cos": {"back": "r4", "th": "wshop"}, "cup": {"hearts": 5, "inCup": true, "level": 2, "stage": 1, "title": 0, "wins": 0}, "pl": {"name": "انصاري", "partner": "بو يعقوب"}, "rk": {"bdg": {"got": {"dbl": 1796348528632, "kab": 1796342451532, "rank": 1796342543235, "sawa5": 1796348934573, "st10": 1796342543235, "st5": 1796342543235, "sun10": 1796350492453, "w1": 1796342543235}, "ct": {"hokmW": 10, "rank": 4, "sawa": 10, "sunW": 13}}, "best": 1086, "comp1": 1, "comp2": 1, "l": 0, "rp": 1086, "streak": 25, "unl": 4, "w": 25}};
-const ACCT_KEYS = ['rr7rank', 'rr7cup', 'rr7player', 'rr7cos', 'rr7bdg', 'rr7ts', 'rr7bdgfix1', 'rr7bymiss'];
+const ACCT_KEYS = ['rr7rank', 'rr7cup', 'rr7player', 'rr7cos', 'rr7bdg', 'rr7ts', 'rr7bdgfix1', 'rr7bymiss', 'rr7coach'];
 let FB = null, ME = null;
 const normName = (t) => cleanName(t).toLowerCase().replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/[ًٌٍَُِّْـ]/g, '').replace(/\s+/g, ' ');
 const nameMail = (t) => 'u' + Array.from(new TextEncoder().encode(normName(t))).map((b) => b.toString(16).padStart(2, '0')).join('') + '@players.warsha.app';
