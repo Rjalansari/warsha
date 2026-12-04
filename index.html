@@ -1551,374 +1551,6 @@ function aiBid(G, seat, opts) {
   if (seat === 2 && BYV === 'new') { try { return brainBid(G, opts); } catch (e) { console.log('brainBid', e); } }
   return aiBidRules(G, seat, opts);
 }
-// ---------- المدرّب: تسجيل الصكات، تحليل لعبك، وإعادة الجولة مثل الفيديو ----------
-const COACH_KEY = 'rr7coach';
-function coachLoad() { try { const l = JSON.parse(localStorage.getItem(COACH_KEY) || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; } }
-function coachStore(rec) {
-  try {
-    const l = coachLoad().filter((x) => x.id !== rec.id);
-    l.unshift(rec);
-    let out = l.slice(0, 10), js = JSON.stringify(out);
-    while (js.length > 900000 && out.length > 1) { out = out.slice(0, -1); js = JSON.stringify(out); }
-    localStorage.setItem(COACH_KEY, js);
-  } catch (e) {}
-}
-// تسجيل جولة خلصت (من الصكة العادية أو الكأس)
-function coachRec(r) {
-  try {
-    if (!G || !G.init8 || !M) return;
-    if (!M.rec) M.rec = { id: Date.now(), ts: Date.now(), mode: cupOn ? 'cup' : matchMode, cup: cupOn ? CUP.stage + 1 : null, names: NAMES.slice(), me: PLAYER.name || 'أنت', rounds: [], final: null, won: null };
-    M.rec.names = NAMES.slice(); M.rec.names[0] = PLAYER.name || 'أنت';
-    const tr = G.tricks.map((t) => t.map((x) => x.seat + ':' + x.card.id));
-    if (G.trick && G.trick.length) tr.push(G.trick.map((x) => x.seat + ':' + x.card.id));
-    M.rec.rounds.push({
-      n: M.rec.rounds.length + 1, dealer: G.dealer, first5: (G.first5 || []).map((h) => h.map((c) => c.id)), exposed: G.exposed ? G.exposed.id : null,
-      bids: (G.bidLog || []).slice(0, 40), mode: G.mode, trump: G.trump || null, declarer: G.declarer, mult: G.mult || 1, locked: !!G.locked, ash: G.ash || null,
-      init8: G.init8, declared: (G.declared || []).map((d) => ({ seat: d.seat, type: d.type, cards: (d.cards || []).map((c) => c.id) })),
-      tricks: tr, eka: (G.ekaLog || []).slice(), add: r && r.add ? r.add.slice() : [0, 0], sc: M.scores.slice(), qayd: !!(r && r.qayd), sawa: !!(r && r.sawa)
-    });
-    coachStore(M.rec);
-  } catch (e) {}
-}
-function coachEnd(final, won) { try { if (M && M.rec) { M.rec.final = final; M.rec.won = won; coachStore(M.rec); } } catch (e) {} }
-
-// ---- التحليل: نقلب الطاولة (أنت تصير مكان بو يعقوب) ونستخدم نفس عقله ----
-const cRot = (s) => (s + 2) % 4;
-const cCard = (id) => ({ id, r: id.slice(0, -1), s: id.slice(-1) });
-function cBuild(R) {
-  const g = newRound({ scores: [0, 0], dealer: cRot(R.dealer), roundNo: 1, history: [], over: false });
-  g.dealer = cRot(R.dealer); g.mode = R.mode; g.trump = R.trump; g.declarer = cRot(R.declarer); g.mult = R.mult || 1; g.locked = R.locked;
-  g.exposed = R.exposed ? cCard(R.exposed) : null; g.ash = R.ash ? { by: cRot(R.ash.by), r: R.ash.r } : null;
-  g.hands = [0, 1, 2, 3].map((s) => R.init8[cRot(s)].map(cCard));
-  g.declared = (R.declared || []).map((d) => ({ seat: cRot(d.seat), type: d.type, cards: d.cards.map(cCard) }));
-  g.played = new Set(); g.trick = []; g.trickNo = 0; g.voids = [{}, {}, {}, {}];
-  const first = R.tricks.length ? cRot(+R.tricks[0][0].split(':')[0]) : nxt(g.dealer);
-  g.turn = first; g.leader = first;
-  return g;
-}
-function cEvalPlay(g, playedId) {
-  const L = legal(g, 2);
-  if (L.length <= 1) return { forced: true };
-  const rule = aiPlayRules(g, 2), ruleWhy = BY.why;
-  const smp = brSamples(g, 160);
-  if (!smp.length) return { forced: true };
-  const ev = new Map(L.map((c) => [c.id, 0])); let W = 0;
-  for (const sm of smp) {
-    W += sm.w;
-    for (const c of L) { const S = brState(g, sm.hands); brPlay(S, 2, S.hands[2].find((x) => x.id === c.id)); ev.set(c.id, ev.get(c.id) + sm.w * brFinish(S)); }
-  }
-  const e = (id) => ev.get(id) / W;
-  let best = L[0]; for (const c of L) if (e(c.id) > e(best.id)) best = c;
-  const delta = /شد حلة|ربّع|يسحب الحكم|أشكل/.test(ruleWhy) ? 99 : ruleWhy ? 4 : 1;
-  let rec = best, why = '';
-  if (rule && L.some((c) => c.id === rule.id) && e(rule.id) >= e(best.id) - delta) { rec = L.find((c) => c.id === rule.id); why = ruleWhy; }
-  else why = `بالحسبة: ${cTxt(best)} تجيب لكم أكثر بالمعدل (بفرق ${AR(Math.max(1, Math.round(e(best.id) - e(playedId))))} تقريباً).`;
-  { const fx = byAsoul(g, rec); if (fx && fx.id !== rec.id && ev.has(fx.id)) { rec = fx; why = BY.why; } }
-  const loss = Math.max(0, e(rec.id) - e(playedId));
-  return { rec: rec.id, why, loss, forced: false };
-}
-function cWhyText(w) {
-  // نحول كلام "بو يعقوب" (اللي يتكلم عن نفسه بالغايب) لكلام موجه لك
-  return String(w || '').replace(/^حسبها: /, 'بالحسبة: ').replace(/خويه/g, 'خويك').replace(/لخويه/g, 'لخويك');
-}
-function coachAnalyzeRound(R) {
-  const G0 = G, M0 = M, byw = BY.why;
-  const out = { plays: [], bid: null };
-  try {
-    const g = cBuild(R); G = g; M = g.M;
-    const sunF = R.mode === 'sun' ? 1 : 0.65;
-    let ti = 0;
-    for (const t of R.tricks) {
-      const led = t[0] ? +t[0].split(':')[0] : null;
-      if (R.eka && R.eka[ti] != null && led === R.eka[ti]) g.ekaSeat = cRot(R.eka[ti]);
-      for (const x of t) {
-        const [s0, id] = x.split(':'); const s = cRot(+s0);
-        const card = g.hands[s].find((c) => c.id === id); if (!card) break;
-        if (+s0 === 0) {
-          const a = cEvalPlay(g, id);
-          let mark = 'ok', note = '';
-          if (!a.forced && a.rec !== id) {
-            if (a.loss >= 4 * sunF) mark = 'bad'; else if (a.loss >= 1.5 * sunF) mark = 'meh';
-            if (mark !== 'ok') note = cWhyText(a.why) || `بالحسبة: ${cTxt(cCard(a.rec))} أحسن بالمعدل.`;
-          }
-          // ليش ما أككت: بديت بأكبر ورقة باقية (مو إكة) في الحكم وما قلت إكة، وخويك اضطر يقطع
-          if (g.mode === 'hokm' && !g.trick.length && card.r !== 'A' && card.s !== g.trump && g.ekaSeat !== 2) {
-            const uns = unseen(g, 2);
-            const pc = t.find((y) => +y.split(':')[0] === 2), pcard = pc ? cCard(pc.split(':')[1]) : null;
-            if (isMaster(g, 2, card, uns) && pcard && pcard.s === g.trump && card.s !== g.trump) { mark = 'bad'; a.rec = id; note = `<b>ليش ما أككت؟</b> ${cTxt(card)} كانت أكبر ورقة باقية، وما قلت إكة، فخويك اضطر يقطع بحكم على أكلتكم.`; }
-          }
-          out.plays.push({ t: ti, id, mark, rec: a.rec || null, note, loss: a.loss || 0, forced: !!a.forced });
-        }
-        applyPlay(g, s, card);
-        if (g.trick.length === 4) finishTrick(g);
-      }
-      ti++;
-    }
-    // الشرا: نقيّم أول قرار لك في الجولة الأولى من الشرا
-    try {
-      const myBid = (R.bids || []).find((b) => b[0] === 0);
-      if (myBid && R.first5 && R.first5[0] && R.exposed) {
-        const gb = newRound({ scores: [0, 0], dealer: cRot(R.dealer), roundNo: 1, history: [], over: false });
-        gb.dealer = cRot(R.dealer); gb.exposed = cCard(R.exposed); gb.hands = [0, 1, 2, 3].map((s) => (R.first5[cRot(s)] || []).map(cCard));
-        G = gb;
-        const t = myBid[1], ex = gb.exposed;
-        const es = brBidEV(gb, 'sun', null, 2, 90), eh = ex.r === 'A' && false ? -99 : brBidEV(gb, 'hokm', ex.s, 2, 90);
-        const r1 = R.bids.findIndex((b) => b[0] === 0) < 4;
-        const sunOk = es > BR_TH.sun + 1, hOk = eh > BR_TH.hokm;
-        const best = sunOk && (!hOk || es >= eh) ? 'sun' : hOk ? 'hokm' : 'pass';
-        const nm = { sun: 'صن', hokm: 'حكم ' + SNAME[ex.s], pass: 'بس' };
-        const said = t === 'صن' ? 'sun' : /^حكم/.test(t) ? 'hokm' : t === 'أشكل' ? 'ashkal' : 'pass';
-        let mark = 'ok', note = '';
-        if (!r1 || said === 'ashkal') note = `قلت <b>${esc(t)}</b>.`;
-        else if (said === best) note = `قلت <b>${esc(t)}</b>: صح، ورقك ${said === 'pass' ? 'ما يستاهل شرا' : 'يستاهل'}.`;
-        else if (said === 'pass') { const v = Math.max(es, eh); if (v > (best === 'sun' ? es : eh) - 0.1 && v >= 3) { mark = 'meh'; note = `قلت <b>بس</b>، وورقك كان يستاهل <b>${nm[best]}</b> (تقريباً +${AR(Math.round(v))} بالمعدل).`; } else note = `قلت <b>بس</b>: مقبول.`; }
-        else { const v = said === 'sun' ? es : eh; if (v < 0) { mark = v < -4 ? 'bad' : 'meh'; note = `قلت <b>${esc(t)}</b>، والشرا كان خطر على ورقك (تقريباً ${AR(Math.round(v))} بالمعدل). الأحسن: <b>${nm[best]}</b>.`; } else note = `قلت <b>${esc(t)}</b>: مقبول، و${nm[best]} كان ممكن يكون أحسن شوي.`; }
-        out.bid = { mark, note };
-      }
-    } catch (e) {}
-  } catch (e) { out.err = String(e); }
-  finally { G = G0; M = M0; BY.why = byw; }
-  const sc = out.plays.filter((p) => !p.forced);
-  out.acc = sc.length ? Math.round((sc.reduce((t, p) => t + (p.mark === 'ok' ? 1 : p.mark === 'meh' ? 0.5 : 0), 0) / sc.length) * 100) : null;
-  out.bad = out.plays.filter((p) => p.mark === 'bad').length; out.meh = out.plays.filter((p) => p.mark === 'meh').length;
-  out.lost = Math.round(out.plays.filter((p) => p.mark !== 'ok').reduce((t, p) => t + p.loss, 0));
-  out.v = 1;
-  return out;
-}
-function coachEnsure(rec, ri) {
-  rec.an = rec.an || [];
-  if (!rec.an[ri] || rec.an[ri].v !== 1) { rec.an[ri] = coachAnalyzeRound(rec.rounds[ri]); coachStore(rec); }
-  return rec.an[ri];
-}
-function coachMatchAcc(rec) {
-  const a = (rec.an || []).filter((x) => x && x.acc != null);
-  return a.length ? Math.round(a.reduce((t, x) => t + x.acc, 0) / a.length) : null;
-}
-
-// ---- الشاشات ----
-const COACH_CSS = `#coach{position:absolute;inset:0;z-index:300;display:none;flex-direction:column;gap:10px;padding:10px 12px 14px;overflow:auto;background:radial-gradient(70% 34% at 50% 10%,rgba(63,216,230,.22),transparent 70%),radial-gradient(130% 80% at 50% 0%,#1d3f86,#0d1f4a 55%,#060d26);font-family:Cairo,sans-serif}
-#coach .ch{display:flex;align-items:center;gap:10px}#coach .ch b{flex:1;text-align:center;color:#f2c94c;font:900 22px Cairo}#coach .ch .gb{height:38px;padding:0 14px;font-size:14px}#coach .ch span{width:62px}
-#coach .sub{color:#cfe3ff;opacity:.85;text-align:center;font:600 13px Cairo;margin-top:-6px}
-#coach .empty{color:#cfe3ff;text-align:center;font:600 15px/1.9 Cairo;margin-top:40px}
-.cr{background:#fbf7ee;border-radius:16px;padding:10px 12px;box-shadow:0 6px 14px rgba(0,0,0,.3);display:flex;align-items:center;gap:10px;color:#1d1d20;border:0;width:100%;text-align:right;cursor:pointer;font-family:Cairo}
-.cr .ct{flex:1;min-width:0}.cr .ct b{display:block;font:800 16px Cairo}.cr .ct small{display:block;color:#6b5f48;font:600 12px/1.6 Cairo}
-.cr .sc{text-align:center;font:900 15px Cairo}.cr .sc small{display:block;font:700 11px Cairo}
-.c-win{color:#2f8a2a}.c-loss{color:#c8302c}.cr .ar{color:#a08a5c;font-size:20px}
-.acc{min-width:54px;height:54px;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;font:900 15px Cairo;color:#fff;background:#8d97a3}
-.acc small{font:700 9px Cairo;opacity:.9}.a-g{background:#2f8a2a}.a-y{background:#c9921e}.a-r{background:#c8302c}
-.mtag{display:inline-block;white-space:nowrap;line-height:18px;font:800 11px Cairo;padding:1px 8px;border-radius:9px;margin:0 0 2px}.t-sun{background:#ffe9a8;color:#7a5a00}.t-hokm{background:#d8e7ff;color:#1d3f86}
-/* الإعادة */
-#rp{position:absolute;inset:0;z-index:310;display:none;flex-direction:column;background:#0d1f4a;font-family:Cairo,sans-serif}
-#rp .rh{display:flex;align-items:center;gap:8px;padding:8px 10px 4px}#rp .rh .gb{height:36px;padding:0 12px;font-size:13px}#rp .rh b{flex:1;text-align:center;color:#f2c94c;font:900 18px Cairo}
-#rp .rinfo{color:#cfe3ff;text-align:center;font:700 12.5px Cairo;padding:0 8px}
-#rp .rchips{display:flex;gap:6px;overflow-x:auto;padding:6px 10px;scrollbar-width:none}#rp .rchips::-webkit-scrollbar{display:none}
-#rp .rchips button{flex:none;min-width:44px;height:34px;border-radius:12px;border:2px solid transparent;font:800 13px Cairo;color:#fff;background:#2a3f6e;cursor:pointer}
-#rp .rchips button.on{border-color:#f2c94c}
-#rp .tbl{position:relative;flex:1;min-height:360px;margin:2px 8px;border-radius:18px;overflow:hidden;background:radial-gradient(80% 70% at 50% 50%,#2f6b3e,#1d4a2a 70%,#143720);box-shadow:inset 0 0 0 3px rgba(255,255,255,.08)}
-#rp .card{transition:transform .32s cubic-bezier(.2,.8,.2,1),opacity .25s;cursor:default}
-#rp .card.dim{filter:brightness(.92)}
-#rp .card.best{box-shadow:0 0 0 3px #3fd8e6,0 0 18px #3fd8e6}
-#rp .card.mine{box-shadow:0 0 0 3px #f2c94c,0 0 14px rgba(242,201,76,.8)}
-#rp .bk2{position:absolute;width:30px;height:42px;border-radius:5px;background:linear-gradient(135deg,#7a2430,#4a121a);box-shadow:0 2px 4px rgba(0,0,0,.4),inset 0 0 0 2px rgba(255,255,255,.18)}
-#rp .nmt{position:absolute;transform:translate(-50%,-50%);background:rgba(0,0,0,.55);color:#fff;font:800 12px Cairo;padding:2px 9px;border-radius:9px;white-space:nowrap;z-index:5}
-#rp .nmt.dl::after{content:' • الموزع';color:#f2c94c}#rp .nmt.by{background:#c6972f;color:#1d1d20}
-#rp .rb{position:absolute;transform:translate(-50%,-50%);background:#fff;color:#1d1d20;font:900 14px Cairo;padding:4px 12px;border-radius:12px;box-shadow:0 4px 10px rgba(0,0,0,.35);z-index:20;white-space:nowrap}
-#rp .rb.g{background:#f2c94c}
-#rp .cbox{margin:6px 10px 0;border-radius:14px;padding:7px 11px;font:600 13px/1.7 Cairo;color:#1d1d20;background:#fbf7ee;height:70px;overflow:auto;box-sizing:border-box;flex:none}#rp .cbox.hint{background:rgba(255,255,255,.08);color:#cfe3ff;border:1.5px dashed rgba(255,255,255,.2);display:flex;align-items:center;justify-content:center;text-align:center}
-#rp .cbox.bad{background:#fff3f1;border:2px solid #e3a49b}#rp .cbox.meh{background:#fff8e6;border:2px solid #ecd28f}#rp .cbox.ok{background:#eef8ec;border:2px solid #b9dfb2}
-#rp .ctl{display:flex;align-items:center;justify-content:center;gap:6px;padding:8px 8px 4px}
-#rp .ctl .gb{height:44px;min-width:44px;padding:0 10px;font-size:16px}#rp .ctl .gb.gold{min-width:58px}
-#rp .ctl2{display:flex;gap:6px;justify-content:center;padding:2px 8px 10px}#rp .ctl2 .gb{height:34px;padding:0 10px;font-size:12.5px}
-#rp .prog{height:4px;margin:0 12px;border-radius:2px;background:rgba(255,255,255,.15);overflow:hidden}#rp .prog i{display:block;height:100%;background:#f2c94c;width:0}`;
-(() => { try { const st = document.createElement('style'); st.textContent = COACH_CSS; document.head.appendChild(st); ['coach', 'rp'].forEach((id) => { if (!document.getElementById(id)) { const d = document.createElement('div'); d.id = id; document.getElementById('stage').appendChild(d); } }); } catch (e) {} })();
-const cAccHTML = (v) => `<div class="acc ${v == null ? '' : v >= 85 ? 'a-g' : v >= 70 ? 'a-y' : 'a-r'}">${v == null ? '—' : AR(v) + '٪'}<small>دقتك</small></div>`;
-function cWhen(ts) {
-  const d = new Date(ts), now = new Date();
-  const day = d.toDateString() === now.toDateString() ? 'اليوم' : d.toDateString() === new Date(now - 864e5).toDateString() ? 'أمس' : AR(d.getDate()) + '/' + AR(d.getMonth() + 1);
-  const h = d.getHours(), m = d.getMinutes();
-  return `${day} ${AR(((h + 11) % 12) + 1)}:${AR(String(m).padStart(2, '0'))} ${h < 12 ? 'ص' : 'م'}`;
-}
-const cModeName = (rec) => (rec.mode === 'cup' ? 'الكأس • المرحلة ' + AR(rec.cup || 1) : rec.mode === 'friendly' ? 'ودية' : 'مصنف');
-const cBuyName = (R) => (R.mode === 'sun' ? 'صن' + (R.ash ? ' (أشكل)' : '') : 'حكم ' + SNAME[R.trump]);
-function openCoach() {
-  const el = $('coach'); const list = coachLoad();
-  el.innerHTML = `<div class="ch"><button class="gb" id="coBack">رجوع</button><b>المدرّب</b><span></span></div>
-    <div class="sub">آخر ${AR(10)} صكات • اختر صكة تحللها</div>
-    ${list.length ? list.map((rec, i) => {
-      const acc = coachMatchAcc(rec), f = rec.final || (rec.rounds.length ? rec.rounds[rec.rounds.length - 1].sc : [0, 0]);
-      const done = rec.final != null, won = rec.won;
-      const sc = rec.mode === 'cup' ? `${AR((rec.rounds || []).filter((r) => r.add[0] > r.add[1]).length)} فوز` : `${AR(f[0])} - ${AR(f[1])}`;
-      return `<button class="cr" data-i="${i}">${cAccHTML(acc)}<div class="ct"><b>${cModeName(rec)}</b><small>${cWhen(rec.ts)} • ${AR(rec.rounds.length)} جولات${done ? '' : ' • ما كملت'}</small></div><div class="sc ${done ? (won ? 'c-win' : 'c-loss') : ''}">${sc}<small>${done ? (won ? 'فزنا' : 'خسرنا') : ''}</small></div><span class="ar">‹</span></button>`;
-    }).join('') : '<div class="empty">ما فيه صكات للحين.<br>العب صكة، وبعدها ترجع هنا وتحللها.</div>'}`;
-  el.style.display = 'flex'; $('start').style.display = 'none';
-  $('coBack').onclick = () => { el.style.display = 'none'; showStart(); };
-  el.querySelectorAll('[data-i]').forEach((b) => (b.onclick = () => { ac(); SFX.pop(); openCoachMatch(+b.dataset.i); }));
-}
-function openCoachMatch(i) {
-  const el = $('coach'); const list = coachLoad(); const rec = list[i]; if (!rec) return openCoach();
-  const f = rec.final;
-  el.innerHTML = `<div class="ch"><button class="gb" id="coBack">رجوع</button><b>صكة ${cModeName(rec)}</b><span></span></div>
-    <div class="sub">${cWhen(rec.ts)}${f ? ` • <span class="${rec.won ? 'c-win' : 'c-loss'}">${rec.won ? 'فزنا' : 'خسرنا'} ${rec.mode === 'cup' ? '' : AR(f[0]) + ' - ' + AR(f[1])}</span>` : ''}</div>
-    <div id="coRows">${rec.rounds.map((R, ri) => `<button class="cr" data-r="${ri}" style="margin-bottom:10px">${cAccHTML(rec.an && rec.an[ri] ? rec.an[ri].acc : null)}<div class="ct"><b>الجولة ${AR(ri + 1)}</b><small><span class="mtag t-${R.mode}">${cBuyName(R)}</span> المشتري: ${esc(R.declarer === 0 ? 'أنت' : rec.names[R.declarer])}<br><span class="cnote">${rec.an && rec.an[ri] ? cRowNote(rec.an[ri]) : 'جاري التحليل…'}</span></small></div><div class="sc ${R.add[0] > R.add[1] ? 'c-win' : 'c-loss'}">${AR(Math.max(R.add[0], R.add[1]))}<small>${R.add[0] > R.add[1] ? 'لنا' : 'لهم'}</small></div><span class="ar">‹</span></button>`).join('')}</div>`;
-  el.style.display = 'flex';
-  $('coBack').onclick = () => openCoach();
-  el.querySelectorAll('[data-r]').forEach((b) => (b.onclick = () => { ac(); SFX.pop(); openReplay(i, +b.dataset.r); }));
-  // نحلل الجولات واحدة واحدة عشان الشاشة ما تعلق
-  let ri = 0;
-  const step = () => {
-    if (el.style.display === 'none' || ri >= rec.rounds.length) return;
-    const btn = el.querySelector(`[data-r="${ri}"]`);
-    if (btn && !(rec.an && rec.an[ri] && rec.an[ri].v === 1)) {
-      const an = coachEnsure(rec, ri);
-      btn.querySelector('.acc').outerHTML = cAccHTML(an.acc);
-      btn.querySelector('.cnote').innerHTML = cRowNote(an);
-    }
-    ri++; setTimeout(step, 30);
-  };
-  setTimeout(step, 60);
-}
-function cRowNote(an) {
-  if (!an || an.err) return 'ما قدرت أحللها';
-  if (an.acc == null) return 'ما لعبت ورق في هالجولة';
-  if (!an.bad && !an.meh) return '✅ كل لعبك صح';
-  return [an.bad ? `❌ ${AR(an.bad)} ${an.bad === 1 ? 'غلطة' : 'أغلاط'}` : '', an.meh ? `⚠️ ${AR(an.meh)} أحسن منها` : ''].filter(Boolean).join(' • ');
-}
-// ---- الإعادة ----
-const RP = { rec: null, i: 0, ri: 0, steps: [], k: 0, play: false, t: null, show: true, speed: 1, an: null };
-function rpSteps(R) {
-  const st = [{ k: 'deal' }];
-  for (const b of R.bids || []) st.push({ k: 'bid', s: b[0], t: b[1] });
-  st.push({ k: 'full' });
-  R.tricks.forEach((t, ti) => {
-    t.forEach((x, pi) => { const [s, id] = x.split(':'); st.push({ k: 'play', s: +s, id, ti, pi }); });
-    if (t.length === 4) st.push({ k: 'win', ti });
-  });
-  st.push({ k: 'end' });
-  return st;
-}
-function openReplay(i, ri) {
-  const list = coachLoad(); const rec = list[i]; if (!rec || !rec.rounds[ri]) return;
-  RP.rec = rec; RP.i = i; RP.ri = ri; RP.steps = rpSteps(rec.rounds[ri]); RP.k = 0; RP.play = false; clearTimeout(RP.t);
-  RP.an = coachEnsure(rec, ri);
-  const el = $('rp');
-  el.innerHTML = `<div class="rh"><button class="gb" id="rpBack">رجوع</button><b id="rpT"></b><button class="gb" id="rpEye">👁 الكل</button></div>
-    <div class="rinfo" id="rpInfo"></div>
-    <div class="rchips" id="rpChips">${rec.rounds.map((R, k) => { const a = rec.an && rec.an[k]; const v = a ? a.acc : null; return `<button data-c="${k}" class="${k === ri ? 'on' : ''}" style="background:${v == null ? '#2a3f6e' : v >= 85 ? '#2f8a2a' : v >= 70 ? '#c9921e' : '#c8302c'}">ج${AR(k + 1)}</button>`; }).join('')}</div>
-    <div class="tbl" id="rpTbl"></div>
-    <div class="prog"><i id="rpProg"></i></div>
-    <div class="cbox" id="rpBox"></div>
-    <div class="ctl"><button class="gb" id="rpPrevR" aria-label="الجولة السابقة">⏭</button><button class="gb" id="rpPrev" aria-label="رجوع خطوة">⏩</button><button class="gb gold" id="rpPlay" aria-label="تشغيل">▶</button><button class="gb" id="rpNext" aria-label="خطوة">⏪</button><button class="gb" id="rpNextR" aria-label="الجولة الجاية">⏮</button></div>
-    <div class="ctl2"><button class="gb" id="rpMis">الغلطة الجاية</button><button class="gb" id="rpSpd">السرعة ×١</button></div>`;
-  el.style.display = 'flex';
-  // الأزرار بالعربي: اليمين = قبل، اليسار = بعد (نقلبها عشان تمشي مع اتجاه القراءة)
-  $('rpBack').onclick = () => { rpStop(); el.style.display = 'none'; openCoachMatch(RP.i); };
-  $('rpEye').onclick = () => { RP.show = !RP.show; $('rpEye').textContent = RP.show ? '👁 الكل' : '🙈 ورقي بس'; rpRender(); };
-  $('rpPlay').onclick = () => { if (RP.play) rpStop(); else rpStart(); };
-  $('rpNext').onclick = () => { rpStop(); rpGo(RP.k + 1); };
-  $('rpPrev').onclick = () => { rpStop(); rpGo(RP.k - 1); };
-  $('rpNextR').onclick = () => { if (RP.ri + 1 < RP.rec.rounds.length) openReplay(RP.i, RP.ri + 1); };
-  $('rpPrevR').onclick = () => { if (RP.ri > 0) openReplay(RP.i, RP.ri - 1); };
-  $('rpSpd').onclick = () => { RP.speed = RP.speed === 1 ? 2 : 1; $('rpSpd').textContent = 'السرعة ×' + AR(RP.speed); };
-  $('rpMis').onclick = () => {
-    rpStop();
-    const marks = RP.an.plays.filter((p) => p.mark !== 'ok');
-    const idx = RP.steps.findIndex((s, k) => k > RP.k && s.k === 'play' && s.s === 0 && marks.some((p) => p.t === s.ti && p.id === s.id));
-    if (idx >= 0) rpGo(idx); else toast('ما فيه أغلاط بعدها في هالجولة', 1600);
-  };
-  el.querySelectorAll('[data-c]').forEach((b) => (b.onclick = () => openReplay(RP.i, +b.dataset.c)));
-  const ch = el.querySelector('[data-c].on'); if (ch) ch.scrollIntoView({ inline: 'center', block: 'nearest' });
-  $('rpSpd').textContent = 'السرعة ×' + AR(RP.speed);
-  rpRender();
-}
-function rpStop() { RP.play = false; clearTimeout(RP.t); const b = $('rpPlay'); if (b) b.textContent = '▶'; }
-function rpStart() {
-  if (RP.k >= RP.steps.length - 1) RP.k = 0;
-  RP.play = true; $('rpPlay').textContent = '⏸';
-  const tick = () => {
-    if (!RP.play) return;
-    if (RP.k >= RP.steps.length - 1) { rpStop(); return; }
-    rpGo(RP.k + 1, true);
-    const s = RP.steps[RP.k];
-    const p = s.k === 'play' && s.s === 0 ? RP.an.plays.find((x) => x.t === s.ti && x.id === s.id) : null;
-    if (p && p.mark !== 'ok') { rpStop(); return; } // المدرب يوقف عند غلطتك
-    RP.t = setTimeout(tick, (s.k === 'win' ? 1000 : s.k === 'bid' ? 750 : s.k === 'deal' || s.k === 'full' ? 900 : 700) / RP.speed);
-  };
-  RP.t = setTimeout(tick, 250);
-}
-function rpGo(k, auto) {
-  RP.k = Math.max(0, Math.min(RP.steps.length - 1, k));
-  rpRender();
-  const s = RP.steps[RP.k];
-  if (!auto && s.k === 'play') { try { SFX.pop(); } catch (e) {} }
-}
-function rpRender() {
-  const rec = RP.rec, R = rec.rounds[RP.ri], st = RP.steps, k = RP.k, cur = st[k];
-  const tbl = $('rpTbl'); if (!tbl) return;
-  const nm = (s) => (s === 0 ? rec.names[0] || 'أنت' : rec.names[s] || '');
-  $('rpT').textContent = 'الجولة ' + AR(RP.ri + 1);
-  const full = st.slice(0, k + 1).some((x) => x.k === 'full');
-  $('rpInfo').innerHTML = full ? `${cBuyName(R)} • المشتري: ${esc(nm(R.declarer))}${R.mult > 1 ? ' • مدبّلة ×' + AR(R.mult) : ''} • الأرض ${cTxt(cCard(R.exposed))}` : `الشرا • الأرض ${cTxt(cCard(R.exposed))}`;
-  // حالة الورق لين هالخطوة
-  const hands = [0, 1, 2, 3].map((s) => (full ? R.init8[s] : (R.first5[s] || [])).slice());
-  const played = new Set(); let trick = [], lastWin = null;
-  for (let j = 0; j <= k; j++) {
-    const x = st[j];
-    if (x.k === 'play') { played.add(x.id); if (x.pi === 0) trick = []; trick.push(x); }
-    if (x.k === 'win') { const t = R.tricks[x.ti].map((y) => { const [s, id] = y.split(':'); return { seat: +s, card: cCard(id) }; }); lastWin = winnerOf({ mode: R.mode, trump: R.trump }, t).seat; if (j < k) trick = []; }
-  }
-  if (cur.k !== 'win' && cur.k !== 'play' && trick.length === 4) trick = [];
-  const mineMark = cur.k === 'play' && cur.s === 0 ? RP.an.plays.find((x) => x.t === cur.ti && x.id === cur.id) : null;
-  const bestId = mineMark && mineMark.mark !== 'ok' ? mineMark.rec : null;
-  // صندوق المدرب (حجمه ثابت)
-  const box = $('rpBox'); let bx = '', cls = '';
-  if (mineMark) {
-    cls = mineMark.mark;
-    if (mineMark.mark === 'ok') bx = mineMark.forced ? '✅ ما عندك غيرها.' : `✅ لعبة صح: ${cTxt(cCard(cur.id))}.`;
-    else bx = `${mineMark.mark === 'bad' ? '❌' : '⚠️'} لعبت <b>${cTxt(cCard(cur.id))}</b>.${mineMark.rec && mineMark.rec !== cur.id ? ` <b>الأحسن: ${cTxt(cCard(mineMark.rec))}</b> (تلمع في يدك).` : ''} ${mineMark.note || ''}`;
-  } else if (cur.k === 'bid' && cur.s === 0 && RP.an.bid && RP.k === st.findIndex((x) => x.k === 'bid' && x.s === 0)) {
-    cls = RP.an.bid.mark; bx = (RP.an.bid.mark === 'ok' ? '✅ ' : RP.an.bid.mark === 'bad' ? '❌ ' : '⚠️ ') + RP.an.bid.note + ' <small style="opacity:.7">(تقديري)</small>';
-  } else if (cur.k === 'end') {
-    const a = RP.an; cls = a.bad ? 'bad' : a.meh ? 'meh' : 'ok';
-    bx = a.acc == null ? 'ما لعبت ورق في هالجولة.' : `دقتك في هالجولة <b>${AR(a.acc)}٪</b> • ${cRowNote(a)}${a.lost ? ` • ضاع تقريباً ${AR(a.lost)} نقطة` : ''}`;
-  }
-  if (!bx) { cls = 'hint'; bx = RP.k === 0 ? 'اضغط ▶ وتتفرج على الجولة، والمدرّب يوقف عند أغلاطك' : '&nbsp;'; }
-  box.className = 'cbox ' + cls; box.innerHTML = bx;
-  // الطاولة
-  const W = tbl.clientWidth || 374, Hh = tbl.clientHeight || 420, cx = W / 2, cy = Hh / 2 - 6;
-  const html = [];
-  const card = (c, x, y, sc, cl) => `<div class="card ${cl || ''}" style="transform:translate(${x - 31}px,${y - 44}px) scale(${sc});z-index:${Math.round(10 + x / 40)}">${cardHTML(c)}</div>`;
-  const myY = Hh - 42, topY = 40;
-  for (const s of [0, 1, 2, 3]) {
-    const h = sortHand({ mode: full ? R.mode : null, trump: R.trump }, hands[s].filter((id) => !played.has(id)).map(cCard));
-    const side = s === 1 ? W - 24 : 24;
-    if (s === 0 || RP.show) {
-      if (s === 0 || s === 2) {
-        const sc = s === 0 ? 0.74 : 0.46, gap = s === 0 ? 40 : 25, x0 = cx - ((h.length - 1) * gap) / 2;
-        h.forEach((c, j) => html.push(card(c, x0 + j * gap, s === 0 ? myY : topY, sc, c.id === bestId && s === 0 ? 'best' : '')));
-      } else {
-        const gap = 21, y0 = cy - ((h.length - 1) * gap) / 2;
-        h.forEach((c, j) => html.push(card(c, side, y0 + j * gap, 0.4, '')));
-      }
-    } else {
-      const n = h.length;
-      for (let j = 0; j < n; j++) {
-        const x = s === 2 ? cx - (n * 12) / 2 + j * 12 - 15 : side - 15, y = s === 2 ? topY - 21 : cy - (n * 10) / 2 + j * 10 - 21;
-        html.push(`<div class="bk2" style="left:${x}px;top:${y}px"></div>`);
-      }
-    }
-    const lx = s === 0 || s === 2 ? cx : s === 1 ? W - 44 : 44, ly = s === 0 ? myY - 46 : s === 2 ? topY + 38 : cy - 104;
-    html.push(`<div class="nmt${s === R.dealer ? ' dl' : ''}${full && s === R.declarer ? ' by' : ''}" style="left:${lx}px;top:${ly}px">${esc(nm(s))}</div>`);
-  }
-  const ctrP = { 0: [cx, cy + 44], 1: [cx + 54, cy], 2: [cx, cy - 44], 3: [cx - 54, cy] };
-  if (!full && R.exposed) html.push(card(cCard(R.exposed), cx, cy, 0.8, ''));
-  for (const x of trick) { const [tx, ty] = ctrP[x.s]; html.push(card(cCard(x.id), tx, ty, 0.7, x.s === 0 && cur.k === 'play' && cur.id === x.id ? 'mine' : '')); }
-  if (cur.k === 'bid') { const [bx2, by2] = cur.s === 0 ? [cx, myY - 80] : cur.s === 2 ? [cx, topY + 70] : cur.s === 1 ? [W - 74, cy - 60] : [74, cy - 60]; html.push(`<div class="rb${/^(بس|ولا|ثاني|ورق)$/.test(cur.t) ? '' : ' g'}" style="left:${bx2}px;top:${by2}px">${esc(cur.t)}</div>`); }
-  if (cur.k === 'win' && lastWin != null) html.push(`<div class="rb g" style="left:${cx}px;top:${cy}px">الأكلة ${lastWin === 0 ? 'لك' : 'لـ' + esc(nm(lastWin))}</div>`);
-  if (cur.k === 'end') html.push(`<div class="rb g" style="left:${cx}px;top:${cy}px">لنا ${AR(R.add[0])} • لهم ${AR(R.add[1])}</div>`);
-  tbl.innerHTML = html.join('');
-  $('rpProg').style.width = Math.round((k / (st.length - 1)) * 100) + '%';
-}
-
 // ---------- claim (سوا) ----------
 // سوا: تتأكد إن فريقك ياخذ كل الأكلات الباقية مهما لعب الخصم (بحث كامل على الورق المكشوف)
 function sawaValid(G, seat) {
@@ -2070,7 +1702,6 @@ function finishTrick(G) {
   G.tricks.push(G.trick.slice());
   G.trickNo++;
   if (G.trickNo === 8) { G.abnat[team(w.seat)] += 10; G.groundTeam = team(w.seat); }
-  if (G.ekaLog) G.ekaLog.push(G.ekaSeat == null ? null : G.ekaSeat);
   G.trick = []; G.ekaSeat = null; G.leadMaster = false;
   G.leader = w.seat; G.turn = w.seat;
   return w;
@@ -2505,7 +2136,31 @@ function setDisplayHand() {
 
 /* ---------- ui helpers ---------- */
 // ---------- بو يعقوب يسمعك ويرد ----------
-let SMPL; async function smpl() { if (SMPL === undefined) { SMPL = null; try { if (window.claude && claude.use) SMPL = await claude.use('sample'); } catch (e) { SMPL = null; } } return SMPL; }
+let SMPL, SMPL_OFF = 0;
+const AI_KEY = '6LfbEz8uAAAAAPKIG8bKOWA1216VOUevYpBJ0GUf', AI_MODEL = 'gemini-3.5-flash-lite';
+async function smpl() {
+  if (Date.now() < SMPL_OFF) return null; // بعد خطأ (مثلاً خلص الحد اليومي) نرتاح شوي ونستخدم الردود الجاهزة
+  if (SMPL === undefined) {
+    SMPL = null;
+    try {
+      if (window.__AIMOCK) SMPL = window.__AIMOCK;
+      else {
+        const b = 'https://www.gstatic.com/firebasejs/13.4.0/';
+        const [A, C, I] = await Promise.all([import(b + 'firebase-app.js'), import(b + 'firebase-app-check.js'), import(b + 'firebase-ai.js')]);
+        const st = document.createElement('style'); st.textContent = '.grecaptcha-badge{visibility:hidden!important}'; document.head.appendChild(st);
+        const app = A.initializeApp(FB_CFG, 'warsha-ai');
+        C.initializeAppCheck(app, { provider: new C.ReCaptchaEnterpriseProvider(AI_KEY), isTokenAutoRefreshEnabled: true });
+        const ai = I.getAI(app, { backend: new I.GoogleAIBackend() });
+        const model = I.getGenerativeModel(ai, { model: AI_MODEL, generationConfig: { responseMimeType: 'application/json', temperature: 0.9, maxOutputTokens: 200 } });
+        SMPL = { json: async (prompt) => {
+          try { const r = await model.generateContent(prompt); const t = r.response.text().trim().replace(/^```(json)?|```$/g, ''); return JSON.parse(t); }
+          catch (e) { console.warn('ai', e && (e.code || e.message)); SMPL_OFF = Date.now() + 5 * 60000; return null; }
+        } };
+      }
+    } catch (e) { console.warn('ai load', e); SMPL = undefined; SMPL_OFF = Date.now() + 5 * 60000; return null; }
+  }
+  return SMPL;
+}
 const BY = { focusTill: -1, busy: false, plays: [], snap: null, oops: [] };
 const byFocused = () => typeof M !== 'undefined' && M && BY.focusTill >= M.roundNo;
 const RNM = { A: 'إكة', '10': 'عشرة', K: 'شايب', Q: 'بنت', J: 'ولد', '9': 'تسعة', '8': 'ثمانية', '7': 'سبعة' };
@@ -2586,10 +2241,59 @@ async function tableTalk(prompt, ms, typingSeat) {
 async function sayLines(lines) { for (const [i, x] of lines.entries()) { await sleep(i ? 1400 : 350); bubble(x.s, x.t, false, 2300); } }
 // مين المقصود بالكلام؟
 function addressee(txt) {
-  for (const s of [1, 3]) if (NAMES[s] && txt.includes(NAMES[s].replace(/^بو\s*/, ''))) return s;
-  if (/يعقوب|خوي|خويي|شريكي/.test(txt)) return 2;
+  const hits = [];
+  for (const s of [1, 3]) if (NAMES[s]) { const k = NAMES[s].replace(/^بو\s*/, ''); const i = txt.lastIndexOf(k); if (k && i >= 0) hits.push([i, s]); }
+  const pk = (NAMES[2] || '').replace(/^بو\s*/, '');
+  const pm = txt.match(new RegExp((pk ? pk + '|' : '') + 'يعقوب|خويي|خوي|شريكي', 'g'));
+  if (pm) hits.push([txt.lastIndexOf(pm[pm.length - 1]), 2]);
+  if (hits.length) return hits.sort((x, y) => y[0] - x[0])[0][1];
   if (/يا خصوم|انتوا|إنتوا|يا جماعة|يا شباب/.test(txt)) return Math.random() < 0.5 ? 1 : 3;
   return null;
+}
+// ردود احتياطية بدون ذكاء اصطناعي: تفهم نوع الكلام وترد عليه
+const LR_LAST = {};
+function L0(s, arr) { return [{ s, t: lrPick(s, arr) }]; }
+function lrPick(seat, arr) { const a = arr.filter((x) => x !== LR_LAST[seat]); const t = pick(a.length ? a : arr); LR_LAST[seat] = t; return t; }
+function localReply(txt, to, wake) {
+  const t = txt.replace(/[ًٌٍَُِّْـ]/g, '');
+  if (to == null) { // كمّل السالفة مع آخر واحد تكلم
+    const rec = CHATLOG.filter((o) => !o.sep && !o.typing).slice(-4).reverse();
+    const lb = rec.find((o) => o.s !== 0); if (lb && [1, 2, 3].includes(lb.s)) to = lb.s;
+  }
+  const opp = to === 1 || to === 3, who = to == null ? 2 : to;
+  if (to != null && NAMES[to] && t.trim().replace(/^يا\s*/, '').replace(/\s/g, '') === NAMES[to].replace(/\s/g, '')) return L0(to, ['هلا، آمر', 'نعم؟', 'هلا والله، سم']);
+  const us = M ? M.scores[0] : 0, them = M ? M.scores[1] : 0;
+  const has = (re) => re.test(t);
+  const L = (s, arr) => [{ s, t: lrPick(s, arr) }];
+  if (wake) return L(2, ['أبشر، صاحي', 'تم، فتحت عيوني', 'ولا يهمك، انتبهت', 'صاحي صاحي']);
+  if (has(/السلام|سلام عليكم|هلا|مرحبا|مساء|صباح|حياكم|شلونكم|شخباركم|شلونك/)) {
+    const r = has(/السلام|سلام عليكم/) ? ['وعليكم السلام', 'وعليكم السلام ورحمة الله', 'وعليكم السلام، حيّاك'] : has(/شلون|شخبار/) ? ['بخير الحمدلله، وانت؟', 'تمام، الله يسلمك', 'الحمدلله، يلا نلعب'] : ['هلا والله', 'هلا وغلا', 'يا هلا', 'حيّاك الله'];
+    const out = L(who, r); if (who === 2 && Math.random() < 0.6) out.push({ s: Math.random() < 0.5 ? 1 : 3, t: lrPick(9, r.filter((x) => x !== out[0].t)) }); return out;
+  }
+  if (has(/مشكور|شكرا|تسلم|يعطيك العافيه|يعطيك العافية/)) return L(who, ['العفو', 'الله يسلمك', 'ولو، واجبنا']);
+  if (has(/ساكت|ما تتكلم|ما ترد|وينك|نايم|موجود/)) return L(who, opp ? ['موجود، بس مركز على ورقي', 'خلني أركز، بعدين نتكلم', 'الكلام بعد الصكة'] : ['موجود، مركز معاك', 'هني هني، ركز انت', 'معاك، لا تشيل هم']);
+  if (has(/كفو|فنان|بطل|اسطور|أسطور|عاش|حلوه|حلوة|زين لعبت|ذيب|وحش/)) return L(who, opp ? ['تسلم، تعلمنا منكم', 'هذا العادي عندنا', 'لسا ما شفت شي'] : ['تسلم، من خويي تعلمت', 'كله منك يا الحبيب', 'هذا وانت ما شفت شي']);
+  if (has(/قيد|قيّد/)) {
+    if (opp) return L(to, ['القيد حق، القانون معنا', 'لعبت غلط وصدناك', 'شوف الأكلة وانت تعرف']);
+    return L(2, ['لا تقيد إلا وانت متأكد', 'القيد يبيله عين، ركز', 'خلها علينا، الجاية لنا']);
+  }
+  if (has(/ليش|ليه|شلون تلعب|ليش لعبت|ليش قطعت|ليش ضربت|ليش ما/) && (to === 2 || to == null) && has(/لعبت|قطعت|ضربت|نزلت|رميت|هربت|هرّبت|اكلت|أكلت|خذيت|أخذت|اكك|أكك|إكة|اكة|تلعب|سويت/)) {
+    const lp = BY.plays.filter((p) => p.s === 2 && p.note && M && p.rd === M.roundNo).slice(-1)[0];
+    const n = lp ? lp.note : '';
+    return [{ s: 2, t: /مجبور بالقانون/.test(n) ? (/إكة/.test(n) ? 'كنت مجبور أقطع، ما قلت إكة' : 'كنت مجبور، القانون ما خلاني') : /غلطة/.test(n) ? 'غلطة مني، ما انتبهت إنها لك' : /خاف/.test(n) ? 'خفت الخصم اللي بعدي ياخذها' : /مقطوع/.test(n) ? `ما عندي ${n.match(/ما عنده (\S+)/)?.[1] || 'من الزات'}، فلعبت اللي عندي` : n ? 'شفت إنها أحسن لعبة وقتها' : 'ما كان عندي أحسن منها' }];
+  }
+  if (has(/زحف|خسران|بنفوز|بنغلب|كبوت|ضعاف|ما تعرفون|تعلموا|بناكلكم|بنذبحكم|ما عندكم/)) {
+    if (them > us) return L(opp ? to : (Math.random() < 0.5 ? 1 : 3), ['شوف النتيجة وتكلم', 'النتيجة تتكلم عنا', 'هههه وانتوا ورا']);
+    return L(opp ? to : (Math.random() < 0.5 ? 1 : 3), ['الصكة لسا ما خلصت', 'الكلام في الآخر', 'لا تفرح بدري', 'بنشوف بالآخر']);
+  }
+  if (has(/حظ|ورق خايس|ما جاني|ورقي خايس|ورق زفت/)) return L(opp ? to : 2, opp ? ['الحظ للشاطرين', 'مو حظ، لعب', 'الورق يدور، صبرك'] : ['الورق يدور، الجاية لنا', 'صبرك، بيجينا الورق', 'ولا يهمك، نعوضها']);
+  if (has(/يلا|بسرعه|بسرعة|العب|خلصنا|طولت/)) return L(who, ['أبشر، جاي', 'لحظة لحظة', 'خلني أفكر شوي']);
+  if (has(/^ه+(ه|ا)+$|هههه|😂/)) return Math.random() < 0.5 ? L(who, ['هههه', 'هههههه والله', 'ضحكتني']) : [];
+  if (has(/^(تمام|اوكي|أوكي|ماشي|ok|طيب|زين|ان شاء الله|إن شاء الله)$/i)) return Math.random() < 0.5 ? L(who, ['تم', 'أبشر']) : [];
+  if (has(/ما فهمت|شقصدك|شنو قصدك|شتقصد|شنو يعني/)) return L(who, opp ? ['أمزح معاك يا الحبيب', 'ولا شي، كمل لعبك'] : ['ولا شي، خلنا نركز', 'أقصد نركز ونكسبها']);
+  if (has(/[?؟]|شنو|شلون|متى|وين|منو/)) return L(who, opp ? ['ركز على ورقك أحسن', 'ما راح أقولك هههه', 'سر المهنة'] : ['والله ما أدري', 'خلنا نركز على الصكة', 'بعدين أقولك']);
+  if (opp) return L(to, ['هههه ركز على ورقك', 'كلام كلام، والعب', 'خلنا نشوف لعبك', 'إن شاء الله']);
+  return L(2, ['أبشر', 'معاك', 'تم يا الحبيب', 'صح كلامك']);
 }
 async function byHear(txt) {
   const to = addressee(txt);
@@ -2600,16 +2304,7 @@ async function byHear(txt) {
   const res = await tableTalk(`${bySys()}\n\nوضع الصكة:\n${byCtx()}\n\nآخر السوالف (آخر سطر هو كلام اللاعب الحين):\n${chatHist()}\n\n${hint}\nاللاعب الحقيقي قال الحين: «${txt}»`, 16000, to != null ? to : 2);
   if (res && res.focus && M) BY.focusTill = M.roundNo + 1;
   let lines = res && res.lines;
-  if (!lines) {
-    if (to === 1 || to === 3) lines = [{ s: to, t: pick(['ركّز على ورقك أحسن', 'هههه زحف', 'يا حظك اليوم بس', 'شوف النتيجة وتكلم']) }];
-    else if (/ليش|شلون|ليه|شنو|\?|؟/.test(txt) && !wake) {
-      // ما وصل رد: برّر من الحقايق بدل كلام عام
-      const lp = BY.plays.filter((p) => p.s === 2 && p.note && p.rd === M.roundNo).slice(-1)[0];
-      const n = lp ? lp.note : '';
-      lines = [{ s: 2, t: /مجبور بالقانون/.test(n) ? (/إكة/.test(n) ? 'كنت مجبور أقطع، ما قلت إكة' : 'كنت مجبور، القانون ما خلاني') : /غلطة/.test(n) ? 'غلطة مني، ما انتبهت إنها لك' : /خاف/.test(n) ? 'خفت الخصم اللي بعدي ياخذها' : /مقطوع/.test(n) ? `ما عندي ${n.match(/ما عنده (\S+)/)?.[1] || 'من الزات'}، فلعبت اللي عندي` : 'شفت إنها أحسن لعبة وقتها' }];
-    }
-    else lines = [{ s: 2, t: wake ? pick(['أبشر، صاحي', 'تم، فتحت عيوني', 'ولا يهمك، انتبهت', 'صاحي صاحي']) : pick(['أبشر', 'هههه', 'تم يا الحبيب']) }];
-  }
+  if (!lines) lines = localReply(txt, to, wake);
   await sayLines(lines); BY.busy = false;
 }
 async function byReview(r) {
@@ -2638,7 +2333,6 @@ function renderChatLog() {
 // الشات للسوالف بس، مو لكلام اللعب (أول، بس، حكم، دبل، قيد…)
 function isTalk(t) { return t === 'اشتر عليها صن!' || !(VOX_BY_TXT[t] || /^حكم /.test(t) || t.includes(' + ') || t === '✓' || t === 'قيد!'); }
 function bubble(seat, text, gold, ms) {
-  try { if (G && G.bidLog && !G.played.size && !G.trick.length && !isTalk(text) && G.bidLog.length < 40) G.bidLog.push([seat, String(text)]); } catch (e) {}
   try { if (isTalk(text)) chatPush({ s: seat, n: nmS(seat), t: text }); } catch (e) {}
   const b = document.createElement('div'); b.className = 'bub' + (gold ? ' g' : ''); b.textContent = text;
   const [x, y] = seat === 0 ? [195, P.handY - 34] : P.seat[seat];
@@ -3510,7 +3204,7 @@ async function sendGift(gid, seat) {
 const CHAT = { win: ['كفو', 'يا سلام', 'هذا هو', 'كفو أسطورتي!'], opp: ['زحف', 'يا حظك', 'لا تستهبلون'] };
 async function playHand() {
   { const lb = 'الجولة ' + AR(M.roundNo); if (CHATLOG.length && CHATLOG[CHATLOG.length - 1].sep) CHATLOG.pop(); chatPush({ sep: lb }); }
-  G = newRound(M); G.bidLog = []; G.ekaLog = []; G.mistake = cupOn ? cupMistake() : matchMode === 'friendly' ? 0.12 : rankMistake(); G.free = !cupOn && matchMode === 'ranked'; G.viol = []; G.qayd = null; G.log = []; ekaArmed = false; slamArmed = false;
+  G = newRound(M); G.mistake = cupOn ? cupMistake() : matchMode === 'friendly' ? 0.12 : rankMistake(); G.free = !cupOn && matchMode === 'ranked'; G.viol = []; G.qayd = null; G.log = []; ekaArmed = false; slamArmed = false;
   for (const [id] of els) dropCard(id);
   myHand = []; fan = [0, 0, 0, 0]; tableIds = []; exposedShown = false; sel = null; legalIds = null;
   renderFans(); setButtons([]); updTop(); setTags(); active(-1);
@@ -3664,7 +3358,6 @@ async function playRound() {
   await showSheet(r);
   await animScore(before, after);
   M.scores = after;
-  coachRec(r);
   if (r.kaboot === 0) M.kab = (M.kab || 0) + 1;
   try { bdgRound(r); } catch (e) {}
   if (!M.over) kfx(r.add[0] > r.add[1] ? 'rW' : 'rL', 0.9, r.add[0] > r.add[1] ? SFX.win : SFX.lose);
@@ -3787,7 +3480,6 @@ async function runMatch(mode) {
   updTopSafe();
   while (!M.over) await playRound();
   const won = M.scores[0] > M.scores[1];
-  coachEnd(M.scores.slice(), won);
   kfx(won ? 'gW' : 'gL', 0.9, won ? SFX.big : SFX.lose);
   const v = matchMode === 'ranked' ? await rankResult(won) : await _oldEnd(won);
   if (v === 1) runMatch(); else showStart();
@@ -3950,7 +3642,7 @@ function showStart() {
   <div class="ht">
     <button class="gb tb" id="hSnd" aria-label="الصوت"><svg viewBox="0 0 24 24" fill="none" stroke="#f3f0e8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>${muted ? 'مقفل' : 'الصوت'}</button>
     <div style="flex:1"></div>
-    <div style="display:flex;gap:6px"><button class="gb tb" id="hCoach" aria-label="المدرّب"><svg viewBox="0 0 24 24" fill="none" stroke="#3fd8e6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M10 9l4 2-4 2z" fill="#3fd8e6"/><path d="M8 21h8"/></svg>المدرّب</button><button class="gb tb" id="hShop" aria-label="المتجر"><svg viewBox="0 0 24 24" fill="none" stroke="#f3f0e8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9l1.5-5h13L20 9M4 9h16v2a3 3 0 0 1-5.3 2 3 3 0 0 1-5.4 0A3 3 0 0 1 4 11z"/><path d="M5.5 13.5V20h13v-6.5M10 20v-4h4v4"/></svg>المتجر</button><button class="gb tb" id="hStats" aria-label="سجلي"><svg viewBox="0 0 24 24" fill="none" stroke="#f3f0e8" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>سجلي</button><button class="gb tb" id="hVox" aria-label="التسجيلات"><svg viewBox="0 0 24 24" fill="none" stroke="#f3f0e8" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>التسجيلات</button><button class="gb tb" id="bLb" aria-label="المتصدرين"><svg viewBox="0 0 24 24" fill="none" stroke="#f2c94c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4c0 3 1.5 4.5 3.5 5M17 6h3c0 3-1.5 4.5-3.5 5"/></svg>المتصدرين</button></div>
+    <div style="display:flex;gap:6px"><button class="gb tb" id="hShop" aria-label="المتجر"><svg viewBox="0 0 24 24" fill="none" stroke="#f3f0e8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9l1.5-5h13L20 9M4 9h16v2a3 3 0 0 1-5.3 2 3 3 0 0 1-5.4 0A3 3 0 0 1 4 11z"/><path d="M5.5 13.5V20h13v-6.5M10 20v-4h4v4"/></svg>المتجر</button><button class="gb tb" id="hStats" aria-label="سجلي"><svg viewBox="0 0 24 24" fill="none" stroke="#f3f0e8" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>سجلي</button><button class="gb tb" id="hVox" aria-label="التسجيلات"><svg viewBox="0 0 24 24" fill="none" stroke="#f3f0e8" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>التسجيلات</button><button class="gb tb" id="bLb" aria-label="المتصدرين"><svg viewBox="0 0 24 24" fill="none" stroke="#f2c94c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4c0 3 1.5 4.5 3.5 5M17 6h3c0 3-1.5 4.5-3.5 5"/></svg>المتصدرين</button></div>
   </div>
   <img class="hlogo" src="${LOGO_URL}" alt="الورشة">
   <div class="prof">
@@ -3971,7 +3663,6 @@ function showStart() {
   $('hSnd').onclick = () => { ac(); muted = !muted; showStart(); };
   $('hVox').onclick = () => { ac(); st.style.display = 'none'; voxTab = 0; openVox(); };
   if ($('hBdg')) $('hBdg').onclick = () => $('hStats').click();
-  $('hCoach').onclick = () => { ac(); SFX.pop(); openCoach(); };
   $('hShop').onclick = () => { ac(); st.style.display = 'none'; shopTab = 'back'; openShop(); };
   $('bName').onclick = () => acctModal();
   if ($('bLb')) $('bLb').onclick = () => { ac(); SFX.pop(); lbModal(); };
@@ -4150,13 +3841,11 @@ async function runCup() {
       const r = await playHand();
       if (!r || r.redeal) { M.roundNo--; continue; }
       await showSheet(r);
-      coachRec(r);
       const won = r.winner === 0;
       if (won) { CUP.wins++; kfx('rW', 0.9, SFX.win); } else { CUP.hearts--; kfx('rL', 0.9, SFX.lose); }
       cupSave(); updTop();
       if (CUP.wins < 5 && CUP.hearts > 0) await roundResult(won);
     }
-    coachEnd([CUP.wins, 5 - CUP.hearts], CUP.hearts > 0);
     for (const [id] of els) dropCard(id);
     myHand = []; fan = [0, 0, 0, 0]; renderFans(); setButtons([]); $('chip').style.display = 'none';
     if (CUP.hearts <= 0) {
@@ -4604,7 +4293,7 @@ function syncNote(t, ok) { SYNC = [t, !!ok]; const n = $('syncNote'); if (n) { n
 const FB_CFG = {"apiKey":"AIzaSyCcWihc-wA2fIvpeBWdOsJYI15s_A_6U84","authDomain":"warsha-d5867.firebaseapp.com","projectId":"warsha-d5867","storageBucket":"warsha-d5867.firebasestorage.app","messagingSenderId":"876098112290","appId":"1:876098112290:web:896c69ee64740cc652737b"};
 const CREDITS_HTML = `<div class="crd"><b>شكر وحقوق</b><p>بعض الأصوات المستخدمة في اللعبة من تطبيق كملنا.</p><p>هذا العمل غير ربحي، والهدف منه التعلم على البرمجة والتعامل مع الذكاء الاصطناعي.</p></div>`;
 const SEED_ANSARI = {"cos": {"back": "r4", "th": "wshop"}, "cup": {"hearts": 5, "inCup": true, "level": 2, "stage": 1, "title": 0, "wins": 0}, "pl": {"name": "انصاري", "partner": "بو يعقوب"}, "rk": {"bdg": {"got": {"dbl": 1796348528632, "kab": 1796342451532, "rank": 1796342543235, "sawa5": 1796348934573, "st10": 1796342543235, "st5": 1796342543235, "sun10": 1796350492453, "w1": 1796342543235}, "ct": {"hokmW": 10, "rank": 4, "sawa": 10, "sunW": 13}}, "best": 1086, "comp1": 1, "comp2": 1, "l": 0, "rp": 1086, "streak": 25, "unl": 4, "w": 25}};
-const ACCT_KEYS = ['rr7rank', 'rr7cup', 'rr7player', 'rr7cos', 'rr7bdg', 'rr7ts', 'rr7bdgfix1', 'rr7bymiss', 'rr7coach'];
+const ACCT_KEYS = ['rr7rank', 'rr7cup', 'rr7player', 'rr7cos', 'rr7bdg', 'rr7ts', 'rr7bdgfix1', 'rr7bymiss'];
 let FB = null, ME = null;
 const normName = (t) => cleanName(t).toLowerCase().replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/[ًٌٍَُِّْـ]/g, '').replace(/\s+/g, ' ');
 const nameMail = (t) => 'u' + Array.from(new TextEncoder().encode(normName(t))).map((b) => b.toString(16).padStart(2, '0')).join('') + '@players.warsha.app';
