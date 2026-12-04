@@ -923,7 +923,7 @@ function aiDouble(G, seat, level) {
 function skillBase() { try { return rankOf(RK.rp); } catch (e) { return 2; } }
 function knows(seat, t) {
   const b = skillBase();
-  if (seat === 2) return b + (byFocused() ? 2 : 1) >= t; // بو يعقوب: أذكى منك بدرجة دايماً، وإذا صحصحته يصير أذكى بدرجتين
+  if (seat === 2) return (BYV === 'v3' ? b : b + (byFocused() ? 2 : 1)) >= t; // بو يعقوب: أذكى منك بدرجة دايماً، وإذا صحصحته يصير أذكى بدرجتين
   if (seat === 0) return true;
   const r = typeof AIRANK !== 'undefined' && AIRANK[seat] != null ? Math.min(AIRANK[seat], b) : b;
   return r >= t;
@@ -1017,6 +1017,7 @@ function readWant(G, seat) {
   return { sc, best: o[0], top: sc[o[0]], conf: sc[o[0]] - sc[o[1]], projS };
 }
 function aiPlayRules(G, seat) {
+  const BO = seat === 2 && BYV !== 'v3'; // v3: بو يعقوب بنفس عقلية الخصوم + أصولك بس
   if (seat === 2 && typeof BY !== 'undefined') BY.why = '';
   let L = legal(G, seat); const trick = G.trick;
   if (L.length === 1) return L[0];
@@ -1027,7 +1028,7 @@ function aiPlayRules(G, seat) {
   if (forget) { const cur = new Set(G.trick.map((p) => p.card.id)); for (const id of G.played) if (!cur.has(id) && Math.random() < forget) uns.push({ id, r: id.slice(0, -1), s: id.slice(-1) }); }
   // بو يعقوب: الورق اللي عرف إنه مع خويه (من مشروعه) مو عند الخصوم
   let oppProjSuits = new Set();
-  if (seat === 2 && K(2) && G.declared) {
+  if (BO && K(2) && G.declared) {
     const kp = new Set(); for (const pj of projInfer(G, 2, 0)) if (pj.suits.size === 1) pj.sure.forEach((id) => kp.add(id));
     if (kp.size) uns = uns.filter((u) => !kp.has(u.id));
     for (const o of [1, 3]) for (const pj of projInfer(G, 2, o)) if (pj.suits.size === 1) oppProjSuits.add([...pj.suits][0]);
@@ -1056,7 +1057,7 @@ function aiPlayRules(G, seat) {
       const trOut = uns.filter((c) => c.s === T).length;
       const oppsHaveT = trOut > 0 && !opps.every((o) => G.voids[o][T]);
       // بو يعقوب: سحب الحكم للمشتري وهو طويل بالحكم (٣ وفوق أو يقدر يخلّصه)، وإذا حكمه قصير يخليه للقطع. وخوي المشتري ما يسحب (إلا ربّع)
-      const pullOk = seat !== 2 || !K(2) || (seat === G.declarer && (tr.length >= 3 || trOut <= tr.length || (tr.some((c) => c.r === 'J') && tr.some((c) => c.r === '9'))));
+      const pullOk = !BO || !K(2) || (seat === G.declarer && (tr.length >= 3 || trOut <= tr.length || (tr.some((c) => c.r === 'J') && tr.some((c) => c.r === '9'))));
       if (myDecl && tr.length && oppsHaveT && pullOk) {
         const m = tr.filter((c) => isMaster(G, seat, c, uns));
         if (m.length) { if (seat === 2) BY.why = 'شاري الحكم ويسحب الحكم بالكبيرة عشان يطيح حكم الخصوم'; return m.sort((a, b) => T_O[b.r] - T_O[a.r])[0]; }
@@ -1083,7 +1084,7 @@ function aiPlayRules(G, seat) {
     }
     const safeSuit = (s) => !hokm || s === T || !opps.some((o) => G.voids[o][s] && !G.voids[o][T]);
     let rw = null;
-    if (seat === 2 && K(2) && G.disc) {
+    if (BO && K(2) && G.disc) {
       rw = readWant(G, seat);
       const oppT = hokm && uns.some((u) => u.s === T);
       // ورق ماشي ببلاش (محد عنده من هالزات غيري): العبه عشان خويك يهرّب ويوضّح طلبه
@@ -1123,7 +1124,7 @@ function aiPlayRules(G, seat) {
       }
     }
     // بو يعقوب في الصن: لا يفتح اللعب بالأكك من أول. يخليها مسكة (يرجع فيها اللعب)، ويبدأ من زات ما فيه الكبيرة (بالصغيرة) عشان يحرّره أو يوصل لخويه
-    if (seat === 2 && K(2) && !hokm && myDecl && G.trickNo < 4) {
+    if (BO && K(2) && !hokm && myDecl && G.trickNo < 4) {
       const hand = G.hands[seat];
       const mS = new Set(L.filter((c) => isMaster(G, seat, c, uns)).map((c) => c.s));
       const longM = [...mS].some((su) => hand.filter((c) => c.s === su).length >= 3);
@@ -1150,7 +1151,7 @@ function aiPlayRules(G, seat) {
     const partner = nxt(nxt(seat));
     let want = K(1) ? G.signal[partner] : null;
     if (want && G.noWant && G.noWant[partner][want]) want = null; // هرّب الزاتين من نفس اللون = يبي اللون الثاني
-    if (want && hokm && want === T && seat === 2 && K(2) && (!uns.some((u) => u.s === T) || opps.every((o) => G.voids[o][T]))) want = null; // الخصم خلص حكمه: لا تلعب حكم
+    if (want && hokm && want === T && BO && K(2) && (!uns.some((u) => u.s === T) || opps.every((o) => G.voids[o][T]))) want = null; // الخصم خلص حكمه: لا تلعب حكم
     if (want) {
       const cs = L.filter((c) => c.s === want);
       if (cs.length) return cs.find((c) => isMaster(G, seat, c, uns)) || lowest(G, cs);
@@ -1177,7 +1178,7 @@ function aiPlayRules(G, seat) {
     for (const s in bySuit) {
       const cs = bySuit[s];
       const danger = cs.length === 1 && (cs[0].r === '10' || cs[0].r === 'A');
-      const score = cs.length - (danger ? 3 : 0) - (hokm && s === T ? (seat === 2 && K(2) && (!uns.some((u) => u.s === T) || opps.every((o) => G.voids[o][T])) ? 20 : 2) : 0); // بو يعقوب: الخصم خلص حكمه → حكمك للقطع مو للعب
+      const score = cs.length - (danger ? 3 : 0) - (hokm && s === T ? (BO && K(2) && (!uns.some((u) => u.s === T) || opps.every((o) => G.voids[o][T])) ? 20 : 2) : 0); // بو يعقوب: الخصم خلص حكمه → حكمك للقطع مو للعب
       if (score > bl) { bl = score; best = s; }
     }
     const cs = K(1) ? bySuit[best].filter((c) => !(c.r === '10' && uns.some((u) => u.s === c.s && u.r === 'A'))) : bySuit[best];
@@ -1204,7 +1205,7 @@ function aiPlayRules(G, seat) {
     if (same.length > 1 && !cutRisk) { BY.why = 'شد حلة خويه: لعب أقوى ورقة عنده من الزات عشان يتحرر'; return same.sort((a, b) => ord(G, b) - ord(G, a))[0]; }
   }
   // حل المشروع: خويه بدا من زات مشروعه → إذا معه الكبيرة الماشية فوق ورقته "يشد" وياكل فيها (ما يخلي الخصم ياكل ورقة خويه)
-  if (seat === 2 && K(2) && trick[0].seat === 0) {
+  if (BO && K(2) && trick[0].seat === 0) {
     const l0 = trick[0].card;
     if (projInfer(G, 2, 0).some((pj) => pj.suits.has(l0.s))) {
       const w0 = winnerOf(G, trick);
@@ -1215,7 +1216,7 @@ function aiPlayRules(G, seat) {
     }
   }
   // سوا: إذا أكلت هالأكلة وكل ورقي الباقي ماشي (والخصوم ما عندهم حكم)، كبّر حتى على خويك وخذ اللعب
-  if (seat === 2 && K(3)) {
+  if (BO && K(3)) {
     const oppT = hokm && uns.some((u) => u.s === T);
     for (const c of L.slice().sort((a, b) => ord(G, b) - ord(G, a))) {
       if (winnerOf(G, trick.concat([{ seat, card: c }])).seat !== seat || canBeBeaten(c)) continue;
@@ -1316,7 +1317,8 @@ function scoreRound(G) {
 }
 
 // ---------- عقل بو يعقوب الجديد: يتخيل توزيعات ممكنة للورق المخفي ويحسب كل ورقة لين آخر الصكة، والأصول لغة بينه وبين خويه ----------
-let BYV = (() => { try { return localStorage.getItem('rr7byv') || 'new'; } catch (e) { return 'new'; } })();
+const BYN = () => (BYV === 'new' ? 'العقل الجديد' : BYV === 'v3' ? 'v3 (عقلية الخصوم)' : 'القديم');
+let BYV = (() => { try { if (!localStorage.getItem('rr7v3on')) { localStorage.setItem('rr7v3on', '1'); localStorage.setItem('rr7byv', 'v3'); } return localStorage.getItem('rr7byv') || 'v3'; } catch (e) { return 'v3'; } })(); // أول مرة: نجرب v3
 function byLevel() { try { return Math.min(5, skillBase() + (byFocused() ? 2 : 1)); } catch (e) { return 3; } }
 const BR_N = [20, 40, 80, 140, 220, 300];
 const BR_ALL = (() => { const d = []; for (const s of SUITS) for (const r of RANKS) d.push({ id: r + s, r, s }); return d; })();
@@ -3935,14 +3937,14 @@ $('bQuick').onclick = () => {
 $('bMore').onclick = () => {
   $('pan').innerHTML = `<h2>المزيد</h2><div class="bd"><div class="emo" style="grid-template-columns:1fr">
   <button class="gb" id="mSpd">سرعة اللعب: ${speed === 1 ? 'عادية' : 'سريعة'}</button>
-  <button class="gb" id="mByv">${esc(PARTNER_NAME)}: ${BYV === 'new' ? 'العقل الجديد' : 'القديم'}</button>
+  <button class="gb" id="mByv">${esc(PARTNER_NAME)}: ${BYN()}</button>
   <button class="gb" id="mRules">طريقة اللعب</button>
   <button class="gb" id="mNew">صكة جديدة</button>
   <button class="gb" id="mClose">إغلاق</button></div></div>`;
   $('modal').dataset.soft = '1'; $('modal').style.display = 'flex';
   $('mSpd').onclick = () => { speed = speed === 1 ? 0.55 : 1; $('mSpd').textContent = 'سرعة اللعب: ' + (speed === 1 ? 'عادية' : 'سريعة'); };
   $('mClose').onclick = closeModal;
-  $('mByv').onclick = () => { BYV = BYV === 'new' ? 'old' : 'new'; try { localStorage.setItem('rr7byv', BYV); } catch (e) {} $('mByv').textContent = PARTNER_NAME + ': ' + (BYV === 'new' ? 'العقل الجديد' : 'القديم'); };
+  $('mByv').onclick = () => { BYV = BYV === 'new' ? 'v3' : BYV === 'v3' ? 'old' : 'new'; try { localStorage.setItem('rr7byv', BYV); } catch (e) {} $('mByv').textContent = PARTNER_NAME + ': ' + BYN(); };
   $('mNew').onclick = () => { closeModal(); location.reload(); };
   $('mRules').onclick = () => softModal(`<h2>طريقة اللعب</h2><div class="bd">
   <p><b>الشرا:</b> صن بدون حكم، حكم على نوع ورقة الأرض، أشكل للي على يسار الموزع وللموزع في الجولة الأولى والثانية (خويك ياخذ الورقة ويصير صن). إذا الكل قال بس تجي الجولة الثانية: حكم ثاني أو صن.</p>
