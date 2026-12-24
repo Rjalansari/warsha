@@ -1602,8 +1602,42 @@ function canClaim(G, seat) {
 function newMatch() {
   return { scores: [0, 0], dealer: 3, roundNo: 0, history: [], over: false };
 }
+// خاصية سرية: ورق أقوى للاعب (أنصاري بس)
+function luckOK() { try { return localStorage.getItem('rr7uid') === 'M0AsVycpTUVqpjm7HxbKfScH8QR2'; } catch (e) { return false; } }
+function luckLvl() { try { return luckOK() ? localStorage.getItem('rr7luck') || 'off' : 'off'; } catch (e) { return 'off'; } }
+function handPower(h) {
+  const SV = { A: 11, '10': 10, K: 4, Q: 3, J: 2, '9': 0, '8': 0, '7': 0 }, TV = { J: 20, '9': 14, A: 11, '10': 10, K: 4, Q: 3, '8': 0, '7': 0 };
+  let sun = 0; for (const c of h) sun += SV[c.r];
+  for (const st of SUITS) { const x = h.filter((c) => c.s === st); if (x.some((c) => c.r === 'A') && x.some((c) => c.r === '10')) sun += 8; }
+  let best = 0;
+  for (const t of SUITS) {
+    let v = 0; for (const c of h) v += c.s === t ? TV[c.r] + 6 : c.r === 'A' ? 11 : 0;
+    best = Math.max(best, v);
+  }
+  return Math.max(sun * 1.3, best);
+}
+function luckyDeck(dealer) {
+  const lv = luckLvl(); if (lv === 'off') return newDeck();
+  const tries = lv === 'strong' ? 14 : 3; let bestD = null, bestP = -1;
+  for (let k = 0; k < tries; k++) {
+    const d = newDeck(); const T = { dealer, deck: d.slice(), hands: [[], [], [], []] };
+    dealFirst(T); dealRest(T, 0); const pw = handPower(T.hands[0]);
+    if (pw > bestP) { bestP = pw; bestD = d; }
+  }
+  return bestD;
+}
+function luckPanel() {
+  if (!luckOK()) return; const old = document.getElementById('luckP'); if (old) { old.remove(); return; }
+  const lv = luckLvl(), b = (k, t) => `<button data-k="${k}" style="flex:1;padding:10px 0;border-radius:10px;border:0;font:inherit;font-weight:900;${lv === k ? 'background:#e9c46a;color:#222' : 'background:#3a3a3f;color:#eee'}">${t}</button>`;
+  const d = document.createElement('div'); d.id = 'luckP';
+  d.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.55)';
+  d.innerHTML = `<div style="background:#1e1e22;color:#eee;padding:16px;border-radius:16px;width:min(300px,86vw);text-align:center;direction:rtl"><div style="font-weight:900;margin-bottom:4px">🤫 الصفحة السرية</div><div style="font-size:12px;opacity:.7;margin-bottom:12px">يبدأ مفعولها من الجولة الجاية</div><div style="display:flex;gap:6px">${b('off', 'طافية')}${b('lite', 'خفيف')}${b('strong', 'قوي')}</div></div>`;
+  d.onclick = (e) => { const k = e.target && e.target.dataset && e.target.dataset.k; if (k) { try { localStorage.setItem('rr7luck', k); } catch (er) {} } d.remove(); };
+  document.body.appendChild(d);
+}
+(() => { let n = 0, t0 = 0; document.addEventListener('click', (e) => { const h = e.target.closest && e.target.closest('h2'); if (!h || h.textContent.trim() !== 'النشرة') return; const now = Date.now(); if (now - t0 > 2500) n = 0; t0 = now; if (++n >= 5) { n = 0; luckPanel(); } }); })();
 function newRound(M) {
-  const deck = newDeck();
+  const deck = luckyDeck(M.dealer);
   const G = {
     M, dealer: M.dealer, deck, hands: [[], [], [], []], exposed: null, mode: null, trump: null, declarer: null,
     mult: 1, gahwa: false, trick: [], played: new Set(), tricks: [], tricksWon: [0, 0], abnat: [0, 0], groundTeam: null,
